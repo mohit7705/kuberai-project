@@ -1,0 +1,7 @@
+orders:
+  minimum_inr: "10.00"
+  maximum_inr: "200000.00"
+
+tax:
+  assessment_year: "2026-27"
+  belated_deadline: "2026-12-31"

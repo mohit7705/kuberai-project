@@ -161,6 +161,27 @@ def test_listed_numbers_are_allowed():
     assert llm.answer_problem(text, "GOLD_VS_FD") is None
 
 
+def test_gold_advice_rejects_unapproved_number_words():
+    reply = (
+        "Gold can help diversify savings across three different areas. "
+        "Its price can fall. Digital gold has 3% GST "
+        "and is not regulated by SEBI."
+    )
+
+    assert llm.answer_problem(reply, "GOLD_ADVICE") == "unlisted_number"
+
+
+def test_gold_advice_accepts_approved_numerical_facts():
+    reply = (
+        "Gold can diversify savings, but its price can fall "
+        "and past returns are not guaranteed. Digital gold has "
+        "3% GST, the sell price is lower than the buy price, "
+        "and it is not regulated by SEBI."
+    )
+
+    assert llm.answer_problem(reply, "GOLD_ADVICE") is None
+
+
 def test_gemini_request_shape():
     seen = {}
 

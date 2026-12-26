@@ -24,6 +24,7 @@ def _quote_view(row: sqlite3.Row) -> dict:
         **money_fields(row),
         "gst_percent": "3",
         "price_source": row["price_source"],
+        **({"price_type": "indicative"} if row["price_source"].startswith("goldprice.dev") else {}),
         "created_at": row["created_at"],
         "expires_at": row["expires_at"],
         "payment": PAYMENT,
@@ -122,7 +123,7 @@ def _create_once(
         return "quote_reused", _quote_view(existing)
 
     # Fetch outside a transaction, so a slow source holds no write lock.
-    price = prices.current()
+    price = prices.for_transaction(PAYMENT)
     result = build(value, price.rate, *limits)
 
     with transaction(conn):
@@ -200,11 +201,17 @@ def cancel_quote(conn: sqlite3.Connection, user_id: str, quote_id: str) -> None:
 
 
 def confirm_quote(
-    conn: sqlite3.Connection, user_id: str, quote_id: str, key: str
+    conn: sqlite3.Connection,
+    user_id: str,
+    quote_id: str,
+    key: str,
+    required_source: str | None = None,
 ) -> dict:
     """Charge a quote at most once. Never reads the price source."""
     try:
-        receipt = _confirm_once(conn, user_id, quote_id, key)
+        receipt = _confirm_once(
+            conn, user_id, quote_id, key, required_source
+        )
     except AppError as error:
         if error.code == ErrorCode.QUOTE_EXPIRED:
             obs.event(
@@ -234,7 +241,11 @@ def confirm_quote(
 
 
 def _confirm_once(
-    conn: sqlite3.Connection, user_id: str, quote_id: str, key: str
+    conn: sqlite3.Connection,
+    user_id: str,
+    quote_id: str,
+    key: str,
+    required_source: str | None = None,
 ) -> dict:
     request_hash = hashlib.sha256(f"confirm:{quote_id}".encode()).hexdigest()
 
@@ -260,7 +271,16 @@ def _confirm_once(
         if status in ("SUPERSEDED", "CANCELLED"):
             raise AppError(ErrorCode.INVALID_STATE, f"This quote is {status.lower()}")
 
-        expired = status == "EXPIRED" or (status == "OPEN" and _is_expired(quote))
+        expired = status == "EXPIRED" or (
+            status == "OPEN"
+            and (
+                _is_expired(quote)
+                or (
+                    required_source is not None
+                    and not quote["price_source"].startswith(required_source)
+                )
+            )
+        )
         if expired:
             _expire(conn, quote_id)
         else:

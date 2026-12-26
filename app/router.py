@@ -25,6 +25,12 @@ from app.parser import Parsed, normalise, parse, words_to_digits
 from app.price import PriceService
 
 
+def _indicative(price) -> dict[str, str]:
+    if price.price_type != "indicative" or not price.source.startswith("goldprice.dev"):
+        return {}
+    return {"price_type": "indicative"}
+
+
 _GOLD = r"(\bgold\b|\bsona\b|\bsone\b|\bswarna\b|सोना|सोने)"
 _SIP = r"(\bsips?\b|एसआईपी)"
 _OTHER_ASSET = (
@@ -1097,6 +1103,12 @@ class Chat:
             reply += (
                 " Using a recent cached rate because the price feed is unavailable."
             )
+        if data and data.get("price_type") == "indicative":
+            reply += (
+                " This is an indicative market rate, not a dealer's price."
+                if language == "en"
+                else " Yeh indicative market rate hai, dealer ka price nahi."
+            )
         if key in ("calc", "calc_grams"):
             reply += (
                 " Say 'buy it' for a quote."
@@ -1314,7 +1326,15 @@ class Chat:
         quote_id = payload["quote_id"]
         try:
             receipt = quotes.confirm_quote(
-                self.conn, user_id, quote_id, f"chat-confirm:{quote_id}"
+                self.conn,
+                user_id,
+                quote_id,
+                f"chat-confirm:{quote_id}",
+                required_source=(
+                    self.settings.gold_price_provider
+                    if self.settings.app_env == "production"
+                    else None
+                ),
             )
         except AppError as error:
             self._clear_pending_if(user_id, "quote_id", quote_id)
@@ -1673,7 +1693,11 @@ class Chat:
                     language,
                     "none",
                     "price",
-                    {"rate_inr_per_gram": shown, "price_source": price.source},
+                    {
+                        "rate_inr_per_gram": shown,
+                        "price_source": price.source,
+                        **_indicative(price),
+                    },
                     rate=shown,
                 )
             limits = (self.settings.min_order_inr, self.settings.max_order_inr)
@@ -1696,6 +1720,7 @@ class Chat:
             user_id, "CALCULATED", {"amounts": parsed.amounts, "grams": parsed.grams}
         )
         data["price_source"] = price.source
+        data.update(_indicative(price))
         return self._out(
             intent,
             language,

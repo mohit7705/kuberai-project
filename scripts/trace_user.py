@@ -6,7 +6,6 @@ Usage: python scripts/trace_user.py USER_ID [--log logs/app.jsonl]
 
 import argparse
 import json
-import os
 import re
 import sys
 from decimal import Decimal
@@ -14,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.config import load_settings  # noqa: E402
 from app.money import format_grams, format_rupees  # noqa: E402
 from app.obs import PURCHASE_EVENTS, read_events  # noqa: E402
 
@@ -45,7 +45,7 @@ def trace(log_path: str, user_id: str) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("user_id")
-    parser.add_argument("--log", default=os.environ.get("LOG_PATH") or "logs/app.jsonl")
+    parser.add_argument("--log", default=None)
     parser.add_argument(
         "--compact", action="store_true", help="Short event fields for screen sharing"
     )
@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     if not _USER_ID.fullmatch(args.user_id):
         print("Invalid user_id", file=sys.stderr)
         return 2
+    args.log = args.log or load_settings().log_path
     if not Path(args.log).is_file():
         print(f"No log file at {args.log}", file=sys.stderr)
         return 2

@@ -79,7 +79,7 @@ amount or records a purchase. Prompts are in `app/prompts/`.
 **When a key is set, chat text is sent to the chosen model provider.** Do not type private
 information into the chat.
 
-Copy `.env.example` to `.env` and set a key and a model for each provider you want.
+Copy `.env.example` to `.env` and set a key for each provider you want. Models and other defaults are in `config/*.yaml`; environment variables still override them (deprecated, except `DATABASE_PATH` and `LOG_PATH`).
 Both local Python and Compose load the root `.env` automatically. Exported shell variables take precedence. Restart from a fresh shell after changing the provider. For Docker, rerun `docker compose up --build`.
 
 | `LLM_PROVIDER` | Key | Model |
@@ -103,14 +103,24 @@ To try a key: start the app, open `/health` and check `llm_provider`, ask
 
 A bad value stops startup. An unset or empty variable takes its default.
 
+Precedence: environment (then `.env`), `config/*.yaml`, built-in default.
+Secrets are read only from the environment or `.env`. `APP_ENV`, `DATABASE_PATH`,
+`LOG_PATH` and `PRICE_SOURCE` are supported deployment overrides.
+
+Live prices come from GoldPrice.dev `/v1/carat?currency=INR`: 24K and 22K spot-derived
+INR per gram. Free/keyless responses are delayed by 15 minutes and exclude GST, dealer
+premiums and making charges. The landing page displays GoldPrice.dev attribution beside
+the rates. These are indicative references, not executable dealer buy prices. Payment
+stays simulated.
+Run `python scripts/price_smoke.py` to check the key (one read-only call).
+
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `SIP_POLL_SECONDS` | `60` | Interval for today's due plans. Set to 0 for manual mode |
 | `ITR_AY` | `2026-27` | Supported assessment year |
 | `ITR_BELATED_DEADLINE` | `2026-12-31` | Belated-return date for that year. Review against official guidance |
-| `GOLD_RATE_INR` | `15000.00` | Rupees per gram before GST, for the static source |
-| `PRICE_SOURCE` | `static` | `static` or `http` |
-| `PRICE_URL` | empty | For `http`; returns `{"rate_inr_per_gram": "15000.00"}` |
+| `PRICE_SOURCE` | `live` | `live` (GoldPrice.dev), `static` (development only) or `http` (custom source) |
+| `GOLD_PRICE_API_KEY` | empty | Optional GoldPrice.dev key; keyless access also works |
 | `PRICE_FAILURE` | `false` | `true` simulates a price outage |
 | `PRICE_MAX_AGE_SECONDS` | `300` | How old a cached price may be during an outage |
 | `QUOTE_TTL_SECONDS` | `300` | How long a quote can be confirmed |

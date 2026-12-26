@@ -42,9 +42,12 @@ async function loadRate() {
   retry.hidden = true;
   try {
     const price = await getPrice();
-    rate.textContent = `₹${price.rate_inr_per_gram} / g`;
-    note.textContent = `Before ${price.gst_percent}% GST.`
-      + (price.cached ? " This is the last known price." : "");
+    rate.textContent = `24K ₹${price.rate_24k_inr_per_gram || price.rate_inr_per_gram} / g`;
+    note.textContent = (price.rate_22k_inr_per_gram
+      ? `22K ₹${price.rate_22k_inr_per_gram} / g. ` : "")
+      + `Indicative spot-derived reference; excludes GST, dealer premium and making charges.`
+      + (price.provider_delay_minutes ? ` Delayed ${price.provider_delay_minutes} minutes on the free plan.` : "")
+      + (price.cached ? " Last known provider price." : "");
   } catch (error) {
     rate.textContent = "Price unavailable";
     note.textContent = "Nothing can be quoted until the price is back.";

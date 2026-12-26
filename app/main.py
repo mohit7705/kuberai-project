@@ -117,7 +117,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_db(settings.database_path)
     obs.configure(
         settings.log_path,
-        (settings.gemini_api_key, settings.openrouter_api_key, settings.meta_api_key),
+        (
+            settings.gemini_api_key,
+            settings.openrouter_api_key,
+            settings.meta_api_key,
+            settings.gold_price_api_key,
+        ),
     )
     obs.new_trace()
     app.state.settings = settings
@@ -295,11 +300,29 @@ def price(request: Request) -> dict:
     current = request.app.state.prices.current()
     return {
         "rate_inr_per_gram": format_rupees(current.rate),
+        "rate_24k_inr_per_gram": format_rupees(current.rate),
+        "rate_22k_inr_per_gram": (
+            format_rupees(current.rate_22k) if current.rate_22k is not None else None
+        ),
+        "provider_delay_minutes": current.delay_seconds // 60,
         "gst_percent": "3",
         "source": current.source,
         "cached": current.cached,
         "fetched_at": current.fetched_at.isoformat(),
+        "price_type": current.price_type,
+        "currency": current.currency,
+        "purity": current.purity,
+        "source_timestamp": (
+            current.source_timestamp.isoformat()
+            if current.source_timestamp
+            else None
+        ),
     }
+
+
+@app.get("/price/status")
+def price_status(request: Request) -> dict:
+    return request.app.state.prices.status()
 
 
 @app.post("/quotes")
@@ -316,12 +339,24 @@ def post_quote(body: QuoteRequest, request: Request, conn: Database) -> dict:
 def post_confirm(
     quote_id: str,
     body: UserRequest,
+    request: Request,
     conn: Database,
     idempotency_key: IdempotencyKey,
 ) -> dict:
     """Record the purchase once. Payment is simulated."""
     obs.set_user(body.user_id)
-    return quotes.confirm_quote(conn, body.user_id, quote_id, idempotency_key)
+    settings = request.app.state.settings
+    return quotes.confirm_quote(
+        conn,
+        body.user_id,
+        quote_id,
+        idempotency_key,
+        required_source=(
+            settings.gold_price_provider
+            if settings.app_env == "production"
+            else None
+        ),
+    )
 
 
 @app.get("/users/{user_id}/ledger")

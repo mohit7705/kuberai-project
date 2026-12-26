@@ -2,8 +2,8 @@
 
 import json
 import threading
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -12,6 +12,7 @@ import httpx
 from app import clock, obs
 from app.config import Settings
 from app.errors import AppError, ErrorCode
+from app.live_price import GoldPriceDevSource, PriceError, Reading
 from app.money import parse_rupees
 
 HTTP_TIMEOUT_SECONDS = 2
@@ -27,6 +28,8 @@ class PriceSource(Protocol):
 
 class StaticPriceSource:
     name = "static"
+    price_type = "demo"
+    live = False
 
     def __init__(self, rate: Decimal) -> None:
         self._rate = rate
@@ -39,6 +42,8 @@ class HttpPriceSource:
     """Expects JSON like {"rate_inr_per_gram": "15000.00"}."""
 
     name = "http"
+    price_type = "indicative"
+    live = False
 
     def __init__(self, url: str, transport: httpx.BaseTransport | None = None) -> None:
         self._url = url
@@ -60,19 +65,187 @@ class Price:
     source: str
     fetched_at: datetime
     cached: bool
+    price_type: str = "demo"
+    source_timestamp: datetime | None = None
+    expires_at: datetime | None = None
+    currency: str = "INR"
+    purity: str = "999"
+    rate_22k: Decimal | None = None
+    delay_seconds: int = 0
 
 
 class PriceService:
     def __init__(
-        self, source: PriceSource, max_age_seconds: int, failure: bool = False
+        self,
+        source: PriceSource,
+        max_age_seconds: int,
+        failure: bool = False,
+        refresh_seconds: int = 60,
+        clock_skew_seconds: int = 60,
+        anomaly_percent: int = 10,
     ) -> None:
         self.source = source
         self.max_age_seconds = max_age_seconds
         self.failure = failure
+        self.refresh_seconds = refresh_seconds
+        self.clock_skew_seconds = clock_skew_seconds
+        self.anomaly_percent = anomaly_percent
         self._last_good: Price | None = None
+        self._suspect: Price | None = None
+        self._last_error: str | None = None
+        self._fetches = 0
+        self._failures = 0
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
+
+    @property
+    def live(self) -> bool:
+        return getattr(self.source, "live", False)
 
     def current(self) -> Price:
+        if not self.live:
+            return self._demo_current()
+        if not self.failure:
+            recent = self._recent()
+            if recent is not None:
+                return recent
+        try:
+            return self._refresh()
+        except Exception as error:
+            self._rejected(error)
+            return self._cached()
+
+    def for_transaction(self, payment: str = "SIMULATED") -> Price:
+        if not self.live:
+            price = self._demo_current()
+        else:
+            try:
+                price = self._refresh()
+            except Exception as error:
+                self._rejected(error)
+                raise AppError(
+                    ErrorCode.PRICE_UNAVAILABLE,
+                    "The gold price is unavailable. Nothing was charged; please try again.",
+                ) from None
+        if payment != "SIMULATED" and price.price_type != "customer_buy":
+            raise AppError(
+                ErrorCode.PRICE_UNAVAILABLE,
+                "A real purchase needs a dealer executable price.",
+            )
+        return price
+
+    def status(self) -> dict:
+        with self._lock:
+            last, error = self._last_good, self._last_error
+        age = None
+        if last is not None:
+            age = int((clock.now() - self._age_from(last)).total_seconds())
+        fresh = age is not None and age <= self.max_age_seconds + (last.delay_seconds if last else 0)
+        stamp = last.source_timestamp if last else None
+        return {
+            "provider": self.source.name,
+            "status": "available" if fresh and not self.failure else "unavailable",
+            "last_success_at": last.fetched_at.isoformat() if last else None,
+            "source_timestamp": stamp.isoformat() if stamp else None,
+            "last_error_category": error,
+            "cache_age_seconds": age,
+            "price_type": getattr(self.source, "price_type", "demo"),
+            "currency": "INR",
+            "unit": "g",
+        }
+
+    @staticmethod
+    def _age_from(price: Price) -> datetime:
+        return price.source_timestamp or price.fetched_at
+
+    def _rejected(self, error: Exception) -> None:
+        category = getattr(error, "category", type(error).__name__)
+        with self._lock:
+            self._last_error = category
+            self._failures += 1
+        obs.event("price_failed", "warning", error=category)
+
+    def _recent(self) -> Price | None:
+        with self._lock:
+            last = self._last_good
+        if last is None:
+            return None
+        now = clock.now()
+        if (
+            (now - last.fetched_at).total_seconds() < self.refresh_seconds
+            and (now - self._age_from(last)).total_seconds()
+            <= self.max_age_seconds + last.delay_seconds
+        ):
+            obs.event("price_cache_hit", source=last.source)
+            return last
+        return None
+
+    def _refresh(self) -> Price:
+        with self._refresh_lock:
+            if self.failure:
+                raise RuntimeError("PRICE_FAILURE is set")
+            reading = self.source.fetch()
+            if isinstance(reading, Decimal):
+                reading = Reading(reading, clock.now())
+            price = self._validated(reading)
+            self._store(price)
+            return price
+
+    def _validated(self, reading: Reading) -> Price:
+        now = clock.now()
+        stamp = reading.source_timestamp
+        if stamp - now > timedelta(seconds=self.clock_skew_seconds):
+            raise PriceError("future_timestamp")
+        if now - stamp > timedelta(seconds=self.max_age_seconds + reading.delay_seconds):
+            raise PriceError("stale_price")
+        rate = reading.rate_per_gram
+        if rate > _LARGEST_RATE:
+            raise PriceError("implausible_price")
+        price = Price(
+            rate,
+            self.source.name,
+            now,
+            cached=False,
+            price_type=self.source.price_type,
+            source_timestamp=stamp,
+            expires_at=stamp + timedelta(seconds=self.max_age_seconds + reading.delay_seconds),
+            rate_22k=reading.rate_22k_per_gram,
+            delay_seconds=reading.delay_seconds,
+        )
+        self._check_jump(price)
+        return price
+
+    def _check_jump(self, price: Price) -> None:
+        last = self._last_good
+        suspect = self._suspect
+
+        def near(other: Price) -> bool:
+            return abs(price.rate - other.rate) * 100 <= (
+                other.rate * self.anomaly_percent
+            )
+
+        if last is None or near(last):
+            self._suspect = None
+            return
+        if suspect is not None and near(suspect):
+            if (
+                price.source_timestamp is not None
+                and suspect.source_timestamp is not None
+                and price.source_timestamp > suspect.source_timestamp
+            ):
+                self._suspect = None
+                return
+        self._suspect = price
+        raise PriceError("price_anomaly")
+
+    def _store(self, price: Price) -> None:
+        with self._lock:
+            self._last_good = price
+            self._last_error = None
+            self._fetches += 1
+        obs.event("price_fetched", rate_inr_per_gram=str(price.rate), source=price.source)
+
+    def _demo_current(self) -> Price:
         try:
             if self.failure:
                 raise RuntimeError("PRICE_FAILURE is set")
@@ -81,28 +254,31 @@ class PriceService:
                 raise ValueError("Rate is implausibly large")
         except Exception as error:  # any source failure is handled the same way
             obs.event("price_failed", "warning", error=type(error).__name__)
+            self._rejected(error)
             return self._cached()
-        price = Price(rate, self.source.name, clock.now(), cached=False)
-        with self._lock:
-            self._last_good = price
-        obs.event("price_fetched", rate_inr_per_gram=str(rate), source=price.source)
+        price = Price(
+            rate,
+            self.source.name,
+            clock.now(),
+            cached=False,
+            price_type=getattr(self.source, "price_type", "demo"),
+        )
+        self._store(price)
         return price
 
     def _cached(self) -> Price:
         with self._lock:
             last = self._last_good
         if last is not None:
-            age = (clock.now() - last.fetched_at).total_seconds()
-            if age <= self.max_age_seconds:
+            age = (clock.now() - self._age_from(last)).total_seconds()
+            if age <= self.max_age_seconds + last.delay_seconds:
                 obs.event(
                     "price_cached",
                     "warning",
                     rate_inr_per_gram=str(last.rate),
                     fetched_at=last.fetched_at.isoformat(),
                 )
-                return Price(
-                    last.rate, f"{last.source}:cached", last.fetched_at, cached=True
-                )
+                return replace(last, source=f"{last.source}:cached", cached=True)
         obs.event(
             "price_unavailable", "warning", error_code=ErrorCode.PRICE_UNAVAILABLE
         )
@@ -113,9 +289,24 @@ class PriceService:
 
 
 def build_price_service(settings: Settings) -> PriceService:
-    source: PriceSource = (
-        HttpPriceSource(settings.price_url)
-        if settings.price_source == "http"
-        else StaticPriceSource(settings.gold_rate_inr)
+    source: PriceSource
+    if settings.price_source == "live":
+        source = GoldPriceDevSource(
+            settings.gold_price_endpoint,
+            settings.gold_price_api_key,
+            settings.price_timeout_seconds,
+            settings.price_max_retries,
+            settings.price_retry_backoff_ms,
+        )
+    elif settings.price_source == "http":
+        source = HttpPriceSource(settings.price_url)
+    else:
+        source = StaticPriceSource(settings.gold_rate_inr)
+    return PriceService(
+        source,
+        settings.price_max_age_seconds,
+        settings.price_failure,
+        settings.price_refresh_seconds,
+        settings.price_clock_skew_seconds,
+        settings.price_anomaly_percent,
     )
-    return PriceService(source, settings.price_max_age_seconds, settings.price_failure)

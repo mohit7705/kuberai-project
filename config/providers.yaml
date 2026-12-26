@@ -1,0 +1,14 @@
+llm:
+  active_provider: gemini
+  fallbacks: []
+  providers:
+    gemini:
+      model: gemini-3.5-flash-lite
+    openrouter:
+      model: nvidia/nemotron-3.5-super-vl:free
+    meta:
+      model: muse-ember-1.1
+
+gold_pricing:
+  provider: goldprice.dev
+  endpoint: https://api.goldprice.dev/v1/carat

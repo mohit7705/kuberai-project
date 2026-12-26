@@ -1,0 +1,31 @@
+application:
+  environment: development
+
+database:
+  local_path: data/kuber.db
+
+logging:
+  path: logs/app.jsonl
+
+pricing:
+  source: live
+  static_rate_inr: "15000.00"
+  url: ""
+  failure: false
+  max_age_seconds: 300
+  quote_ttl_seconds: 300
+  request_timeout_seconds: 10
+  max_retries: 2
+  retry_backoff_ms: 500
+  refresh_seconds: 60
+  clock_skew_seconds: 60
+  anomaly_percent: 10
+
+llm:
+  total_timeout_seconds: 8
+
+sip:
+  poll_interval_seconds: 60
+
+time:
+  allow_time_travel: true

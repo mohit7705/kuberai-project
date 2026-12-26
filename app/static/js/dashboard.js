@@ -28,7 +28,8 @@ async function showPrice() {
   try {
     const price = await getPrice();
     const value = `Gold ₹${price.rate_inr_per_gram} per gram, plus ${price.gst_percent}% GST`
-      + (price.cached ? " (last known price)" : "");
+      + (price.cached ? " (last known price)" : "")
+      + (price.price_type === "indicative" ? " (indicative market rate)" : "");
     // Rewrite only on change, so screen readers are not told every minute.
     if (text.textContent !== value) text.textContent = value;
     retry.hidden = true;

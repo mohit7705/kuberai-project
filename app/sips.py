@@ -410,11 +410,14 @@ def run_due(
     results = []
     for sip in sips:
         try:
-            # Read once per run, outside any transaction.
-            if not price_asked and sip["next_due_date"] <= day.isoformat():
+            # Live reads are fresh for each instalment; demo/http share one run read.
+            ask = not price_asked or (
+                prices.live and sip["next_due_date"] <= day.isoformat()
+            )
+            if ask and sip["next_due_date"] <= day.isoformat():
                 price_asked = True
                 try:
-                    price = prices.current()
+                    price = prices.for_transaction()
                 except AppError:  # the price service has logged why
                     price = None
             with transaction(conn):

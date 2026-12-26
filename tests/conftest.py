@@ -39,6 +39,9 @@ def isolated_settings(monkeypatch, tmp_path):
         "LLM_TOTAL_TIMEOUT_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
+    for name in ("APP_ENV", "GOLD_PRICE_API_KEY", "GOLD_PRICE_ENDPOINT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PRICE_SOURCE", "static")
     monkeypatch.setenv("SIP_POLL_SECONDS","0")
     monkeypatch.delenv("ITR_AY",raising=False)
     monkeypatch.delenv("ITR_BELATED_DEADLINE",raising=False)
@@ -66,7 +69,6 @@ def client(monkeypatch, tmp_path, time):
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "api.db"))
     for name in (
         "GOLD_RATE_INR",
-        "PRICE_SOURCE",
         "PRICE_FAILURE",
         "PRICE_MAX_AGE_SECONDS",
         "QUOTE_TTL_SECONDS",

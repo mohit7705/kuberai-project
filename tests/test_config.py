@@ -10,7 +10,7 @@ from app.main import app
 def test_defaults():
     settings = load_settings({})
     assert settings.gold_rate_inr == Decimal("15000.00")
-    assert settings.price_source == "static"
+    assert settings.price_source == "live"
     assert settings.price_url == ""
     assert settings.price_failure is False
     assert settings.price_max_age_seconds == 300
