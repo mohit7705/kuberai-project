@@ -156,6 +156,7 @@ export function startChat({ userId, onReply, onProblem }) {
 
   function submit(text, label = text) {
     if (busy || !text.trim()) return false;
+    cancelVoice();
     closeRetries();
     const bubble = element("div", "message user");
     bubble.append(element("span", "sr-only", "You: "), element("p", "", label));
@@ -224,7 +225,7 @@ export function startChat({ userId, onReply, onProblem }) {
     }
   }
   older.addEventListener("click", restore);
-  enableVoice(input, () => busy);
+  const cancelVoice = enableVoice(input, () => busy);
   restore();
 
   // The Buy panel shares the one open quote, so it can settle or replace a card.

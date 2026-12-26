@@ -17,3 +17,11 @@ logs
 .ruff_cache
 **/.turn-locks
 !scripts/anomalies.jsonl
+venv
+**/*.pyo
+.mypy_cache
+.coverage*
+htmlcov
+**/*.sqlite*
+**/*.log
+submission

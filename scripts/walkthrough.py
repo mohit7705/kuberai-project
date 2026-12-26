@@ -1,6 +1,7 @@
 """Run UI checks, optionally recording the real browser session and test output."""
 
 import argparse
+from decimal import Decimal
 import json
 import os
 import shutil
@@ -36,7 +37,8 @@ def show(page, title, output):
 def verify_ui(page, base, pause):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.goto(base)
+    landing = page.goto(base)
+    assert landing and landing.ok, "Web UI unavailable"
     page.fill("#user-id", USER)
     pause(2)
     page.click("#start")
@@ -121,6 +123,7 @@ def run(page, folder, record):
         "LOG_PATH": str(folder / "app.jsonl"),
         "SIP_POLL_SECONDS": "0",
         "LLM_PROVIDER": "none",
+        "LLM_FALLBACKS": "",
         "ALLOW_TIME_TRAVEL": "true",
         "PRICE_SOURCE": "static",
         "GOLD_RATE_INR": "15000.00",
@@ -130,9 +133,16 @@ def run(page, folder, record):
         "QUOTE_TTL_SECONDS": "300",
     }
     for k in ["GEMINI_API_KEY", "META_API_KEY", "OPENROUTER_API_KEY"]:
-        env.pop(k, None)
+        env[k] = ""
     launch = "$ SIP_POLL_SECONDS=0 python " + " ".join(command)
-    show(page, "Boot the API · manual dates for the demo", launch)
+    show(
+        page,
+        "Boot the API · manual dates for the demo",
+        launch
+        + "\n\nTemporary ledger for "
+        + USER
+        + "\nSimulated purchases only. No money or gold changes hands.",
+    )
     pause(2)
     with (folder / "server.txt").open("w+") as server_log:
         server = subprocess.Popen(
@@ -156,6 +166,8 @@ def run(page, folder, record):
             else:
                 raise RuntimeError("Health check timed out")
             assert health["status"] == "ok"
+            with urllib.request.urlopen(base + "/", timeout=5) as ui:
+                assert ui.status == 200 and b"user-id" in ui.read()
             output = (folder / "server.txt").read_text()
             show(
                 page,
@@ -178,7 +190,10 @@ def run(page, folder, record):
             if not record:
                 page.add_init_script("""
                     window.SpeechRecognition = class {
+                        stop() { this.onend(); }
                         start() {
+                            window.mic = this;
+                            if (window.manualSpeech) { window.started?.(); return; }
                             setTimeout(() => {
                                 this.onresult({results: [[{transcript: "buy gold for 200"}]]});
                                 this.onend();
@@ -195,6 +210,37 @@ def run(page, folder, record):
                     page.request.get(base + "/users/" + USER + "/chat").json() == before
                 )
                 page.fill("#message", "")
+                page.evaluate("window.manualSpeech = true")
+                page.click("#dictate")
+                page.evaluate("""() => {
+                    const first = window.oldMic = window.mic;
+                    if (!first.continuous || !first.interimResults) throw Error("one-shot mic");
+                    const word = [{transcript: "what"}];
+                    word.isFinal = true;
+                    first.onresult({results: [word]});
+                    first.onend();
+                }""")
+                page.evaluate("""() => new Promise(resolve => {
+                    if (window.mic !== window.oldMic) resolve();
+                    else {
+                        window.started = resolve;
+                        setTimeout(() => resolve(), 2000);
+                    }
+                })""")
+                assert page.evaluate("window.mic !== window.oldMic")
+                page.evaluate("""() => {
+                    const part = [{transcript: "is the"}];
+                    part.isFinal = true;
+                    window.mic.onresult({results: [part, [{transcript: "goal"}]]});
+                    window.mic.onresult({results: [part, [{transcript: "gold price?"}]]});
+                }""")
+                expect(page.locator("#message")).to_have_value("what is the gold price?")
+                page.click("#dictate")
+                expect(page.locator("#dictate")).to_have_text("Speak")
+                page.fill("#message", "edited")
+                page.evaluate('window.mic.onresult({results: [[{transcript:"late"}]]})')
+                expect(page.locator("#message")).to_have_value("edited")
+                assert page.request.get(base + "/users/" + USER + "/chat").json() == before
             trace_cmd = ["scripts/trace_user.py", USER, "--compact"]
             trace = subprocess.check_output(
                 [sys.executable, *trace_cmd], cwd=ROOT, env=env, text=True
@@ -214,6 +260,12 @@ def run(page, folder, record):
                     "sip_paused",
                 }
             ]
+            for name, count in (
+                ("purchase_confirmed", 1),
+                ("sip_created", 1),
+                ("instalment_success", 3),
+            ):
+                assert sum(row.split()[1] == name for row in events) == count, name
             for start in range(0, len(events), 4):
                 lines = events[start : start + 4]
                 show(
@@ -252,10 +304,55 @@ def run(page, folder, record):
             server.wait(timeout=15)
 
 
+def recording_seconds(path):
+    raw = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        text=True,
+    ).strip()
+    if raw in ("", "N/A"):
+        packets = subprocess.check_output(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "packet=pts_time,duration_time",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            text=True,
+        )
+        seconds = max(
+            Decimal(timestamp) + Decimal(duration)
+            for timestamp, duration in (
+                line.split(",") for line in packets.splitlines()
+            )
+        )
+    else:
+        seconds = Decimal(raw)
+    if not 0 < seconds <= 300:
+        raise RuntimeError(f"Invalid recording duration: {seconds} seconds")
+    return seconds
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--record", type=Path)
     options = parser.parse_args()
+    if options.record and not shutil.which("ffprobe"):
+        parser.error("Install FFmpeg with ffprobe before recording")
     if options.record and options.record.exists():
         parser.error("Choose a new output path")
     with tempfile.TemporaryDirectory() as d, sync_playwright() as pw:
@@ -281,7 +378,10 @@ def main():
                 raise RuntimeError(
                     "No screen capture. Check the Playwright FFmpeg installation."
                 )
+            seconds = recording_seconds(source)
+            options.record.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, options.record)
+            print(f"Verified duration {seconds} seconds")
             print(options.record)
 
 

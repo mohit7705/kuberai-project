@@ -6,10 +6,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from urllib.parse import urlsplit
+
+from dotenv import dotenv_values
 
 from app.errors import AppError
 from app.money import parse_rupees
+
+_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 # Upper bounds keep every stored integer well inside SQLite's 64-bit range.
 _LARGEST_RUPEES = Decimal("1000000000")
@@ -53,7 +58,12 @@ class Settings:
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     """Read settings. An unset or empty variable takes its default."""
-    source = os.environ if env is None else env
+    if env is None:
+        local = dotenv_values(_ENV_FILE, interpolate=False, encoding="utf-8-sig")
+        source = {key: value for key, value in local.items() if value is not None}
+        source.update(os.environ)
+    else:
+        source = env
     problems: list[str] = []
 
     def text(name: str, default: str) -> str:
@@ -101,7 +111,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if not usable:
             problems.append("PRICE_URL must be an http(s) URL when PRICE_SOURCE=http")
 
-    llm_provider = text("LLM_PROVIDER", "gemini").lower()
+    llm_provider = text("LLM_PROVIDER", text("PROVIDER", "gemini")).lower()
     if llm_provider not in (*PROVIDERS, "none"):
         problems.append(
             f"LLM_PROVIDER must be gemini, openrouter, meta or none "

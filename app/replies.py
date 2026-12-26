@@ -4,6 +4,18 @@ from datetime import date, datetime
 
 # key -> (English, Hinglish)
 _TEXT: dict[str, tuple[str, str]] = {
+    "purity": (
+        "This demo records simulated gold. There is no seller certificate here to verify purity. Check the seller's purity certificate before a real purchase.",
+        "Yeh demo hai. Seller ka certificate nahi hai, isliye gold ki purity verify nahi kar sakta.",
+    ),
+    "custody": (
+        "This demo stores a ledger entry only. It holds no physical gold and has no vault or custodian. For a real purchase, check who holds and audits the gold.",
+        "Yeh demo sirf ledger entry rakhta hai. Asli sona store nahi hota aur koi custodian nahi hai.",
+    ),
+    "minimum_order": (
+        "The smallest purchase here is ₹{minimum} including GST. Enter an amount for an estimate.",
+        "Yahan minimum purchase GST ke saath ₹{minimum} hai. Hisaab ke liye amount batayein.",
+    ),
     "crisis": (
         "I'm really sorry you're going through this. You matter, and you don't have "
         "to face it alone. Please call Tele MANAS on 14416 now; it is free and open "
@@ -225,10 +237,10 @@ _TEXT: dict[str, tuple[str, str]] = {
         "Kitni baar: daily, weekly ya monthly?",
     ),
     "ask_sip_date": (
-        "I'm not sure about the schedule. Please give a start date such as 2027-01-05 "
-        "or a day such as 'the 5th', and daily, weekly or monthly.",
-        "Schedule clear nahi hua. Start date (jaise 2027-01-05) ya din (jaise '5th') "
-        "aur daily, weekly ya monthly batayein.",
+        "I can schedule daily, weekly or monthly by calendar date. I can't adjust for "
+        "working days or holidays. Please give a date (YYYY-MM-DD) or a day like 'the 5th'.",
+        "Daily, weekly ya monthly calendar date chalegi. Working days aur holidays ke "
+        "hisaab se adjust nahi kar sakta. Date (YYYY-MM-DD) ya din (jaise '5th') batayein.",
     ),
     "sip_no_grams": (
         "A SIP is set in rupees, not grams. How much should each instalment be?",

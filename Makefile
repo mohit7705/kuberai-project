@@ -28,3 +28,12 @@ walkthrough:
 
 reconcile:
 	$(PYTHON) scripts/reconcile.py "$${LOG_PATH:-logs/app.jsonl}"
+
+.PHONY: submission
+submission:
+	@test -z "$$(git status --porcelain)" || { echo "Review and commit pending changes first"; exit 1; }
+	@git ls-files --error-unmatch app/education.py tests/test_audit_fixes.py scripts/anomalies.jsonl >/dev/null
+	@! git ls-files | grep -E '(^|/)(data|logs|__pycache__|\.venv|venv|\.pytest_cache|\.mypy_cache|\.ruff_cache)/|(^|/)\.env$$|\.(db|sqlite3?|py[co]|webm|mp4|log)$$|^docs/DECISIONS_DRAFT\.md$$'
+	@! git ls-files | grep -E '(^|/)\.env\.' | grep -vE '^\.env\.example$$'
+	@mkdir -p submission
+	git archive --format=zip --prefix=kuberai/ -o submission/kuberai.zip HEAD

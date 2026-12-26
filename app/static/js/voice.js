@@ -2,50 +2,115 @@
 export function enableVoice(input, isBusy) {
   const button = document.getElementById("dictate");
   const state = document.getElementById("voice-state");
+  const language = document.getElementById("voice-language");
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Speech) {
     button.disabled = true;
     button.title = "Speech recognition is unavailable in this browser";
     button.textContent = "Voice unavailable";
-    return;
+    return () => {};
   }
-  let current;
-  button.addEventListener("click", () => {
-    if (current) {
-      current.stop();
-      return;
-    }
-    if (isBusy()) return;
+
+  const review = "Check the words and amount, then press Send.";
+  let session = null;
+
+  function finish(message = "") {
+    if (!session) return;
+    const old = session;
+    session = null;
+    clearTimeout(old.timer);
+    clearTimeout(old.restart);
+    button.textContent = "Speak";
+    button.setAttribute("aria-pressed", "false");
+    state.textContent = message;
+    old.recognizer?.abort?.();
+  }
+
+  function listen(run) {
+    if (session !== run || isBusy()) return;
     const recognizer = new Speech();
-    const initial = input.value;
-    recognizer.lang = document.getElementById("voice-language").value;
-    recognizer.continuous = false;
-    recognizer.interimResults = false;
+    run.recognizer = recognizer;
+    const prefix = input.value.trim();
+    let received = false;
+    const live = () => session === run && run.recognizer === recognizer;
+    recognizer.lang = language.value;
+    recognizer.continuous = true;
+    recognizer.interimResults = true;
     recognizer.onresult = (event) => {
-      if (current !== recognizer || isBusy() || initial !== input.value) return;
-      const text = event.results[0][0].transcript.trim();
-      const draft = (initial + " " + text).trim();
+      if (!live() || isBusy()) return;
+      const words = Array.from(
+        event.results,
+        (result) => result[0]?.transcript.trim(),
+      )
+        .filter(Boolean)
+        .join(" ");
+      if (words && words === run.lastSegment && !received) return;
+      const draft = [prefix, words]
+        .filter(Boolean)
+        .join(" ")
+        .replace(/\s+([?.,!।])/g, "$1");
       if (draft.length > input.maxLength) {
-        state.textContent = "Too long. Try a shorter message.";
+        finish("Too long. Check the draft and try a shorter message.");
         return;
       }
       input.value = draft;
-      state.textContent = "Check the words and amount, then press Send.";
-      input.focus();
+      received = Boolean(words);
+      run.segment = words;
+      if (run.stopping) return;
+      state.textContent = "Listening… Press Stop when finished.";
+      clearTimeout(run.timer);
+      run.timer = setTimeout(stop, 3500);
     };
-    recognizer.onerror = () => { state.textContent = "Could not hear you. Try again or type."; };
+    recognizer.onerror = (event) => {
+      if (!live()) return;
+      const denied = ["not-allowed", "service-not-allowed"].includes(event.error);
+      finish(
+        denied
+          ? "Check your microphone permission or type instead."
+          : "Could not hear you. Try again or type.",
+      );
+    };
     recognizer.onend = () => {
-      current = null;
-      button.textContent = "Speak";
-      if (state.textContent === "Listening…") state.textContent = "";
+      if (!live()) return;
+      run.recognizer = null;
+      if (!run.stopping && received && !isBusy() && !document.hidden) {
+        run.lastSegment = run.segment;
+        run.restart = setTimeout(() => listen(run), 150);
+      } else {
+        finish(input.value.trim() ? review : "");
+      }
     };
     try {
       recognizer.start();
-      current = recognizer;
-      button.textContent = "Stop";
-      state.textContent = "Listening…";
     } catch {
-      state.textContent = "Check your microphone permission or type instead.";
+      finish("Check your microphone permission or type instead.");
     }
+  }
+
+  function stop() {
+    if (!session || session.stopping) return;
+    if (!session.recognizer) return finish(review);
+    session.stopping = true;
+    clearTimeout(session.timer);
+    session.timer = setTimeout(() => finish(review), 1200);
+    session.recognizer?.stop();
+  }
+
+  button.addEventListener("click", () => {
+    if (session) return stop();
+    if (isBusy()) return;
+    button.textContent = "Stop";
+    button.setAttribute("aria-pressed", "true");
+    state.textContent = "Listening…";
+    session = { stopping: false, timer: null, recognizer: null };
+    listen(session);
   });
+  const cancel = () => finish();
+  input.addEventListener("input", cancel);
+  language.addEventListener("change", cancel);
+  window.addEventListener("pagehide", cancel);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancel();
+  });
+  return cancel;
 }

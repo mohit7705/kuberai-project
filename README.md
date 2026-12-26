@@ -80,16 +80,15 @@ amount or records a purchase. Prompts are in `app/prompts/`.
 information into the chat.
 
 Copy `.env.example` to `.env` and set a key and a model for each provider you want.
-`docker compose` reads `.env` itself. For `make run`, export it first:
-`set -a; . ./.env; set +a`.
+Both local Python and Compose load the root `.env` automatically. Exported shell variables take precedence. Restart from a fresh shell after changing the provider. For Docker, rerun `docker compose up --build`.
 
-| `LLM_PROVIDER` | Key | Model | Tested with a real key |
-| --- | --- | --- | --- |
-| `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` | No |
-| `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` | No |
-| `meta` | `META_API_KEY` | `META_MODEL` | No |
+| `LLM_PROVIDER` | Key | Model |
+| --- | --- | --- |
+| `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` |
+| `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` |
+| `meta` | `META_API_KEY` | `META_MODEL` |
 
-Request shapes and failure handling are tested with fake transports. To check a configured provider against one non-personal question, run `docker compose exec api python scripts/check_model.py`.
+Request shapes and failure handling are tested with fake transports. Run `python scripts/check_model.py` locally or `docker compose exec api python scripts/check_model.py` to send one public question through the chat endpoint using temporary storage. A pass requires validated wording from the selected provider. Keep the dated provider and model result in private notes.
 
 - `LLM_PROVIDER` is tried first, then `LLM_FALLBACKS` in order.
 - `LLM_PROVIDER=none` turns the model off, fallbacks included.
@@ -293,7 +292,7 @@ docker compose exec api python scripts/reconcile.py scripts/anomalies.jsonl
 
 Each event uses `user_id`, `txn_id`, `order_id`, `amount_inr` and `event` set to `charge` or `confirmation`. The app's quote ID or SIP ID plus due date supplies the order key. Replaying a receipt is separate from a second debit. A repeated transaction event, distinct charges for one order and charges without matching confirmation are reported independently. The command returns 0 for a clean stream. Logs rotate at 8 MiB and both scripts include the archive files.
 
-**Browser and recording** — Optional on a local workstation in the Python environment above. The recording uses a temporary database, shows real server output, drives Chromium and runs the tests. A supported browser may send dictation to its speech service. It always submits through the normal chat route after review.
+**Browser and recording** — The assignment requires a walkthrough. Use the local Python environment above with FFmpeg and ffprobe installed. The recording uses a temporary database, shows real server output, drives Chromium and runs the tests. A supported browser may send dictation to its speech service. It always submits through the normal chat route after review.
 
 ```sh
 python -m pip install -r requirements-walkthrough.txt

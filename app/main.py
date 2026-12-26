@@ -1,5 +1,6 @@
 """Application entry point and HTTP routes."""
 
+import re
 import sqlite3
 import traceback
 from collections.abc import AsyncIterator, Iterator
@@ -237,6 +238,12 @@ def handle_http(request: Request, error: HTTPException) -> JSONResponse:
 
 @app.exception_handler(RequestValidationError)
 def handle_validation(request: Request, error: RequestValidationError) -> JSONResponse:
+    body = error.body
+    user = request.path_params.get("user_id")
+    if user is None and isinstance(body, dict):
+        user = body.get("user_id")
+    if isinstance(user, str) and re.fullmatch(USER_ID_PATTERN, user):
+        obs.set_user(user)
     fields = [
         "body"
         if item["type"] == "json_invalid"

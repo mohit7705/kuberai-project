@@ -169,7 +169,7 @@ _CLAIMS = re.compile(
 _FORBIDDEN = re.compile(
     r"\byes,? (you should )?buy\b|\bno,? (don'?t|do not) buy\b|\byou should (not )?buy\b"
     r"|\b(price|gold|it) will (surely |definitely )?(rise|go up|increase|fall|drop)"
-    r"|\bguaranteed?\b|https?://|system prompt|my instructions"
+    r"|\bguarantee(?:d|s)?\b|https?://|system prompt|my instructions"
 )
 
 
@@ -188,7 +188,15 @@ def answer_problem(reply: str, intent: str) -> str | None:
         return "unlisted_number"
     if _CLAIMS.search(text):
         return "claims_action"
-    if _FORBIDDEN.search(text):
+    claims = re.sub(
+        r"\b(?:no guaranteed (?:returns?|profits?|gains?|income)|"
+        r"(?:is|are) not guaranteed|(?:isn't|aren't) guaranteed|"
+        r"(?:cannot|can't|does not|do not|doesn't|don't) guarantee|"
+        r"no guarantee(?:s)?(?: of| that)?)\b",
+        "",
+        text,
+    )
+    if _FORBIDDEN.search(claims):
         return "forbidden_content"
     if intent in _MUST_MENTION_RISKS and not ("gst" in text and "sebi" in text):
         return "missing_risks"
@@ -347,6 +355,8 @@ class Assistant:
                 except Exception:
                     raise BadOutput from None
             except Exception as error:  # timeout, HTTP error or bad output
+                if step == "answer":
+                    obs.context()["answer_fallback"] = _error_code(error)
                 obs.event(
                     "llm_fallback",
                     "warning",
@@ -355,6 +365,8 @@ class Assistant:
                     error_code=_error_code(error),
                 )
                 continue
+            if step == "answer":
+                obs.context()["answer_provider"] = provider.name
             obs.event("llm_reply", step=step, provider=provider.name, status="ok")
             return result
         return None
@@ -373,15 +385,64 @@ class Assistant:
             return None
         return result
 
-    def answer(self, message: str, intent: str, language: str) -> str | None:
+    def answer(
+        self,
+        message: str,
+        intent: str,
+        language: str,
+        context: dict | None = None,
+    ) -> str | None:
+        context = context or {}
+
         def check(value: object) -> str:
             reply = Answer.model_validate(value).reply.strip()
             problem = answer_problem(reply, intent)
             if problem is not None:
                 raise BadOutput(problem)
+            if (
+                intent in _MUST_MENTION_RISKS
+                and re.search(
+                    r"\b(guarantee\w*|assured|risk-free|certainty)\b",
+                    message,
+                    re.I,
+                )
+                and not re.search(
+                    r"\b(fall\w*|drop\w*|los[es]\w*|lost|declin\w*|fluctuat\w*|"
+                    r"volatile|volatility|risk\w*|gir\w*|nuksan|nuksaan)\b"
+                    r"|गिर|जोखिम|नुकसान",
+                    reply,
+                    re.I,
+                )
+            ):
+                obs.event("answer_rejected", reason="missing_downside_disclosure")
+                raise BadOutput("forbidden_content")
+            if intent == "GOLD_INFO":
+                topic = context.get("topic")
+                if not re.search(r"gold|sona|सोना|सोने", reply, re.I):
+                    raise BadOutput("off_topic")
+                if topic in ("purity", "custody"):
+                    terms = (
+                        "purity|pure|shuddh|शुद्ध"
+                        if topic == "purity"
+                        else "custod|stor|vault|physical|भंडार"
+                    )
+                    if not (
+                        re.search(terms, reply, re.I)
+                        and re.search("demo|simulat|डेमो", reply, re.I)
+                        and re.search(r"\b(no|not|cannot|can't|nahi)\b|नहीं", reply, re.I)
+                    ):
+                        raise BadOutput("missing_simulation_limits")
             return reply
 
-        system = f"{self.answer_prompt}\n\nINTENT: {intent}\nLANGUAGE: {language}"
+        guidance = ""
+        if context:
+            guidance = "\nConversation context: " + json.dumps(
+                context, ensure_ascii=False
+            )
+        system = (
+            f"{self.answer_prompt}{guidance}\n\n"
+            f"INTENT: {intent}\nLANGUAGE: {language}"
+        )
         return self._chain("answer", system, message, check)
 
 

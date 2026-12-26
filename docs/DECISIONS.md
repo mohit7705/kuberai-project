@@ -4,6 +4,8 @@
 
 The model can label an unclear sentence and phrase an educational answer. Python reads the price, amount and date. A free-form function call would have made the chat code shorter, but it would also have let a second model attempt change a number. The core journey runs with no model key, so a reviewer can reproduce it offline after installation. The trade-off is visible when slang needs a second question.
 
+For an ambiguous amount like “half a lakh”, the parser asks for digits. A second model vote could sound more confident without making the amount any safer. We also check generated wording for promises and claims of completed orders. These checks can reject a useful answer, so there is a local fallback.
+
 ## 2. A question is cheap. A cancelled plan is expensive.
 
 “Can you pause my SIP?” is a usable command. “Can you explain how to pause my SIP?” asks for help. Matching the word *pause* was enough to change the plan in both cases. The revised grammar requires a direct command. Cancellation now needs a second turn bound to the selected IDs. This adds friction to a deliberate cancellation, but cancelling is terminal. A direct pause is still reversible.
@@ -11,6 +13,8 @@ The model can label an unclear sentence and phrase an educational answer. Python
 ## 3. The five-minute price belongs to a specific quote
 
 A single buy endpoint would save a call. It would also let a rate change between the message and the debit. The quote stores all displayed figures for 300 seconds. A correction invalidates the previous quote and shows a new one. The cost of honouring the old price is bounded by expiry. A production seller would have to guarantee the same window.
+
+An approval carries the ID on the card. Without it, a delayed click on an old quote could confirm a replacement. When chat drops a quote and reports it as cancelled, the stored quote must also stop accepting confirmations.
 
 ## 4. What ₹10 actually buys
 
@@ -35,6 +39,8 @@ An emergency hardcoded rate on the HTTP path would make the app appear healthy w
 ## 9. SQLite and FastAPI for one local deployment
 
 FastAPI validates the strict money strings and exposes the request schema. SQLite keeps plans, receipts, pending chat state and retries in one file. PostgreSQL would be the first alternative for multiple hosts. For this workload, short write transactions and unique constraints make it easy to test two racing confirmations against the same file. Price fetches stay outside write transactions.
+
+Serving the static UI from FastAPI keeps the demo to one origin and one startup command. I kept verification on a separate temporary database because running all due plans on the main database would affect every user. CI checks the running container separately.
 
 ## 10. What can be reconstructed without SQLite
 

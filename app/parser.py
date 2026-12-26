@@ -644,7 +644,12 @@ def parse(message: str, today: date) -> Parsed:
         value = -item.value if item.negative else item.value
         (grams if item.weight else amounts).setdefault(value, sign + item.text)
 
-    unclear_date = dates.unclear or odd_frequency
+    unsupported_calendar = re.search(
+        r"\b(?:(?:business|working|banking|trading)[ -]days?|weekdays?|"
+        r"weekends?|holidays?|except (?:on )?\w+|excluding \w+)\b",
+        text,
+    )
+    unclear_date = dates.unclear or odd_frequency or bool(unsupported_calendar)
     unclear_date |= len(set(dates.explicit)) > 1 or len(set(dates.ordinals)) > 1
     start = dates.explicit[0] if dates.explicit else None
     ordinal = dates.ordinals[0] if dates.ordinals else None

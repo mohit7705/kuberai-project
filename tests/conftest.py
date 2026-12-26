@@ -25,6 +25,8 @@ def conn(db_path):
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
     """No test may use a developer's real keys or write into the project logs."""
+    monkeypatch.setattr("app.config._ENV_FILE", tmp_path / ".env")
+    monkeypatch.delenv("PROVIDER", raising=False)
     for name in (
         "GEMINI_API_KEY",
         "GEMINI_MODEL",
