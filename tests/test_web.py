@@ -13,6 +13,7 @@ ASSETS = [
     ("css/theme.css", "text/css"),
     ("js/api.js", "javascript"),
     ("js/landing.js", "javascript"),
+    ("js/voice.js", "javascript"),
     ("js/chat.js", "javascript"),
     ("js/dashboard.js", "javascript"),
     ("js/tabs.js", "javascript"),

@@ -83,9 +83,7 @@ _UNITS_AFTER_WORD = set(_MULTIPLIERS) | set(_WEIGHT_UNITS) | _CURRENCY_AFTER
 _UNITS_AFTER_WORD -= {"k", "g", "cr"}
 
 _MONTHS = {
-    name.lower(): number
-    for number, name in enumerate(calendar.month_name)
-    if number
+    name.lower(): number for number, name in enumerate(calendar.month_name) if number
 }
 _MONTHS.update(
     {name.lower(): number for number, name in enumerate(calendar.month_abbr) if number}
@@ -116,6 +114,84 @@ def normalise(text: str) -> str:
     text = text.translate(_DEVANAGARI_DIGITS)
     text = text.replace("’", "'").replace("‘", "'")
     text = text.replace("−", "-").replace("–", "-").replace("—", " - ")
+    aliases = {
+        "हर": "har",
+        "महीने": "mahine",
+        "दिन": "din",
+        "हफ्ते": "hafte",
+        "रोज": "roz",
+        "रोज़": "roz",
+        "सही": "sahi",
+        "है": "hai",
+        "या": "ya",
+        "अच्छा": "accha",
+        "शुरू": "shuru",
+        "पांच": "paanch",
+        "पाँच": "paanch",
+        "सौ": "sau",
+        "हजार": "hazaar",
+        "हज़ार": "hazaar",
+        "सोना": "sona",
+        "सोने": "sone",
+        "गोल्ड": "gold",
+        "खरीदो": "kharido",
+        "खरीदना": "kharidna",
+        "खरीद": "kharid",
+        "लो": "lo",
+        "मत": "mat",
+        "नहीं": "nahi",
+        "रुपये": "rupees",
+        "रुपए": "rupees",
+        "रुपया": "rupee",
+        "दैनिक": "daily",
+        "मासिक": "monthly",
+        "साप्ताहिक": "weekly",
+        "एसआईपी": "sip",
+        "चाहिए": "chahiye",
+        "क्या": "kya",
+        "अभी": "abhi",
+        "लेना": "lena",
+        "पैसे": "paise",
+        "पैसा": "paisa",
+        "ग्राम": "grams",
+        "खरीदें": "kharido",
+        "खरीदूं": "kharidu",
+        "रोक": "rok",
+        "बंद": "band",
+        "बन्द": "band",
+        "रोको": "roko",
+        "रोकें": "rokein",
+        "रोकना": "rokna",
+        "रोकिए": "rokiye",
+        "रोकिये": "rokiye",
+        "कर": "kar",
+        "करें": "karein",
+        "करना": "karna",
+        "कीजिए": "kijiye",
+        "कीजिये": "kijiye",
+        "दें": "dein",
+        "दीजिए": "dijiye",
+        "दीजिये": "dijiye",
+        "को": "ko",
+        "करवा": "karwa",
+        "अपनी": "apni",
+        "कृपया": "please",
+        "bnd": "band",
+        "kro": "karo",
+        "krdo": "kardo",
+        "krna": "karna",
+        "मेरी": "meri",
+        "करो": "karo",
+        "दो": "do",
+        "gld": "gold",
+        "goldd": "gold",
+        "sipp": "sip",
+        "montly": "monthly",
+        "daliy": "daily",
+        "weekely": "weekly",
+        "rupeess": "rupees",
+    }
+    text = re.sub(r"[\u0900-\u0963]+|[a-z]+", lambda m: aliases.get(m[0], m[0]), text)
     return " ".join(text.split())
 
 
@@ -338,6 +414,9 @@ def _numbers(text: str) -> tuple[list[_Found], bool]:
         if re.search(r"[a-z_]$", before) and not match["currency"]:
             unclear = True
             continue
+        if len(raw.replace(",", "")) > 30:
+            unclear = True
+            continue
         if "," in raw:
             if not _GROUPED.fullmatch(raw):
                 unclear = True
@@ -353,6 +432,11 @@ def _numbers(text: str) -> tuple[list[_Found], bool]:
             glued = not suffix[0].startswith(" ")
             if word in _MULTIPLIERS:
                 scale *= _MULTIPLIERS[word]
+            elif word in ("paisa", "paise"):
+                if value != value.to_integral_value() or match["currency"]:
+                    unclear = True
+                value = value.scaleb(-2)
+                raw = _plain(value)
             elif word in _WEIGHT_UNITS:
                 weight = True
                 value *= _WEIGHT_UNITS[word]
@@ -434,6 +518,14 @@ def parse(message: str, today: date) -> Parsed:
     text = re.sub(r"\brs\.", "rs ", text)
     text = text.replace("/-", " ")
     text = re.sub(r"\b(18|22|24) ?(k|kt|karat|carat|ct)\b", " | ", text)
+    text = re.sub(
+        r"\b((?:last day|end) of (?:the |each |every )?month|month[ -]end|mahine ke aakhri din)\b",
+        "monthly 31st",
+        text,
+    )
+    text = re.sub(rf"\b(?:on|each|every) ({_WEEKDAY})s\b", r"every \1", text)
+    if re.search(r"\bweekly\b", text):
+        text = re.sub(rf"\bon ({_WEEKDAY})\b", r"every \1", text)
     frequency, odd_frequency = _frequency(text)
 
     dates = _Dates(text, today)
@@ -482,8 +574,21 @@ def parse(message: str, today: date) -> Parsed:
         amounts=tuple(amounts.values()),
         grams=tuple(grams.values()),
         unclear=odd_words
+        or bool(
+            re.search(r"\b(paise|paisa)\b", text)
+            and not re.search(r"\d\s*(paise|paisa)\b", text)
+        )
+        or bool(re.search(r"\d\s*(?:/|\.\.)\s*\d", text))
+        or bool(
+            re.search(
+                r"\b(cad|aud|sgd|jpy|gbp|eur|yen|dollar|cents?|bucks?|btc|usdt)\b|[¥₽₿]",
+                text,
+            )
+        )
         or odd_numbers
-        or bool(re.search(r"[$€£]|\b(usd|dollars?|euros?|pounds?|aed|dirhams?)\b", text)),
+        or bool(
+            re.search(r"[$€£]|\b(usd|dollars?|euros?|pounds?|aed|dirhams?)\b", text)
+        ),
         frequency=frequency,
         day_of_month=day_of_month,
         start=start,

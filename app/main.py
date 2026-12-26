@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path as FilePath
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, Path, Request
+from fastapi import Depends, FastAPI, Header, Path, Request, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +23,8 @@ from pydantic import (
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import obs, quotes, sips
+from app import obs, quotes, sips, history
+from app.scheduler import Scheduler
 from app.config import load_settings
 from app.db import connect, init_db, is_busy
 from app.errors import AppError, ErrorCode
@@ -50,6 +51,7 @@ def _storable(value: str) -> str:
     """Refuse lone surrogates, which cannot be stored or sent back."""
     value.encode("utf-8")  # raises a ValueError subclass
     return value
+
 
 _STATUS = {
     ErrorCode.QUOTE_NOT_FOUND: 404,
@@ -121,7 +123,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.prices = build_price_service(settings)
     app.state.assistant = build_assistant(settings)
     _recover_log(settings.database_path, settings.log_path)
-    yield
+    scheduler = Scheduler(settings, app.state.prices)
+    app.state.scheduler = scheduler
+    scheduler.start()
+    try:
+        yield
+    finally:
+        scheduler.close()
 
 
 def _recover_log(database_path: str, log_path: str) -> None:
@@ -133,13 +141,19 @@ def _recover_log(database_path: str, log_path: str) -> None:
     connection = connect(database_path)
     try:
         log_missing_purchases(connection, logged)
+        turns = {
+            r.get("original_trace_id", r.get("trace_id"))
+            for r in obs.read_events(log_path)
+            if r.get("event") in ("assistant_response", "turn_recovered")
+        }
+        history.recover(connection, turns)
     finally:
         connection.close()
 
 
 app = FastAPI(
     title="Kuber.AI Digital Gold",
-    version="0.4.0",
+    version="1.0.0",
     description="**Payment is simulated.** Confirmed quotes and SIP instalments are "
     "recorded in the ledger; no real money moves and no real gold is bought.",
     lifespan=lifespan,
@@ -222,9 +236,7 @@ def handle_http(request: Request, error: HTTPException) -> JSONResponse:
 
 
 @app.exception_handler(RequestValidationError)
-def handle_validation(
-    request: Request, error: RequestValidationError
-) -> JSONResponse:
+def handle_validation(request: Request, error: RequestValidationError) -> JSONResponse:
     fields = [
         "body"
         if item["type"] == "json_invalid"
@@ -307,10 +319,13 @@ def post_confirm(
 
 @app.get("/users/{user_id}/ledger")
 def get_ledger(
-    user_id: Annotated[str, Path(pattern=USER_ID_PATTERN)], conn: Database
+    user_id: Annotated[str, Path(pattern=USER_ID_PATTERN)],
+    conn: Database,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
 ) -> dict:
     obs.set_user(user_id)
-    return user_ledger(conn, user_id)
+    return user_ledger(conn, user_id, limit, offset)
 
 
 @app.post("/sips")
@@ -335,9 +350,7 @@ def post_sip(
 
 
 @app.post("/sips/run-due")
-def post_run_due(
-    request: Request, conn: Database, as_of: str | None = None
-) -> dict:
+def post_run_due(request: Request, conn: Database, as_of: str | None = None) -> dict:
     """Charge the instalments due on as_of (default today). Payment is simulated."""
     state = request.app.state
     return sips.run_due(conn, state.settings, state.prices, as_of)
@@ -369,14 +382,23 @@ def get_sips(
     return sips.user_sips(conn, user_id)
 
 
+@app.get("/users/{user_id}/chat")
+def chat_history(
+    user_id: Annotated[str, Path(pattern=USER_ID_PATTERN)],
+    conn: Database,
+    limit: Annotated[int, Query(ge=1, le=100)] = 40,
+    before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+):
+    obs.set_user(user_id)
+    return history.page(conn, user_id, limit, before)
+
+
 @app.post("/chat")
 def post_chat(body: ChatRequest, request: Request, conn: Database) -> dict:
     """Talk to Kuber. A purchase needs a quote and your "yes". Payment is simulated."""
     state = request.app.state
     chat = Chat(conn, state.settings, state.prices, state.assistant)
-    return chat.handle(
-        body.user_id, body.message, body.message_id, body.confirm_ref
-    )
+    return chat.handle(body.user_id, body.message, body.message_id, body.confirm_ref)
 
 
 @app.get("/", include_in_schema=False)

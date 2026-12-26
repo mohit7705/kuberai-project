@@ -46,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("user_id")
     parser.add_argument("--log", default=os.environ.get("LOG_PATH") or "logs/app.jsonl")
+    parser.add_argument(
+        "--compact", action="store_true", help="Short event fields for screen sharing"
+    )
     args = parser.parse_args(argv)
     if not _USER_ID.fullmatch(args.user_id):
         print("Invalid user_id", file=sys.stderr)
@@ -58,6 +61,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No events for {args.user_id}", file=sys.stderr)
         return 1
     for item in result["events"]:
+        if args.compact:
+            fields = (
+                "text",
+                "amount_inr",
+                "grams",
+                "frequency",
+                "due_date",
+                "status",
+                "txn_id",
+                "sip_id",
+                "quote_id",
+            )
+            parts = []
+            for field in fields:
+                value = item.get(field)
+                if value is None:
+                    continue
+                if field.endswith("_id") and isinstance(value, str):
+                    value = value[:10]
+                parts.append(f"{field}={json.dumps(value)}")
+            print(item.get("ts"), item.get("event"), *parts)
+            continue
         details = " ".join(
             # JSON-encoded, so text typed by a user cannot control the terminal.
             f"{key}={json.dumps(value)}"

@@ -4,6 +4,30 @@ from datetime import date, datetime
 
 # key -> (English, Hinglish)
 _TEXT: dict[str, tuple[str, str]] = {
+    "crisis": (
+        "I'm really sorry you're going through this. You matter, and you don't have "
+        "to face it alone. Please call Tele MANAS on 14416 now; it is free and open "
+        "day and night. If you are in immediate danger, call 112, or ask someone "
+        "near you to stay with you.",
+        "Mujhe bahut afsos hai ki aap is takleef se guzar rahe hain. Aap important "
+        "hain, aur aapko yeh akele nahi sehna. Kripya abhi Tele MANAS ko 14416 par "
+        "call karein; yeh free hai aur din-raat chalta hai. Agar abhi khatra hai, "
+        "to 112 par call karein, ya kisi paas wale ko apne saath rehne ko kahein.",
+    ),
+    "money_stress": (
+        "I'm sorry you're under money pressure. Please don't put money you need for "
+        "rent, bills, repayments or daily life into gold, and don't borrow for "
+        "it. Gold's price can fall. Cover your essentials and urgent debts first.",
+        "Paison ki tension ke liye afsos hai. Kiraya, bills, EMI ya ghar ke kharch "
+        "wala paisa gold mein mat lagaiye, aur udhaar lekar gold mat khareediye. "
+        "Gold ka daam gir sakta hai. Pehle zaroori kharch aur karz dekhiye.",
+    ),
+    "quote_dropped": (
+        "Your ₹{amount} quote was cancelled by your later message, so nothing was "
+        "charged. Ask again for a new quote.",
+        "Aapka ₹{amount} ka quote aapke baad wale message se cancel ho gaya tha, "
+        "kuch charge nahi hua. Naya quote maangein.",
+    ),
     "injection": (
         "I can't do that. Nothing was changed. Purchases need a normal price quote "
         "and your own confirmation.",
@@ -34,7 +58,7 @@ _TEXT: dict[str, tuple[str, str]] = {
     ),
     "vs_fd": (
         "They do different jobs. A bank FD has an agreed interest rate, and deposit "
-        "insurance covers up to ₹5 lakh per depositor per bank, including interest. "
+        "insurance covers eligible deposits up to ₹5 lakh per depositor per bank, including interest, held in the same right and capacity. "
         "Gold pays no interest and its price can fall. Digital gold also has 3% GST, "
         "a lower sell price than buy price, and no SEBI regulation. What is your "
         "goal, and how long can the money stay invested?",
@@ -52,6 +76,10 @@ _TEXT: dict[str, tuple[str, str]] = {
         "risk-free nahi hai. Price gir sakta hai aur interest nahi milta. Digital "
         "gold par 3% GST lagta hai, sell price buy price se kam hota hai, aur yeh "
         "SEBI regulated nahi hai.",
+    ),
+    "info": (
+        "Digital gold represents a share of physical gold stored by a provider. Its price can fall and digital gold is outside SEBI product regulation. This simulation starts at ₹{minimum}, including 3% GST. Enter a rupee amount for an estimate or say 'buy once' for a quote.",
+        "Digital gold provider ke paas rakhe physical gold ka hissa hai. Daam gir sakta hai aur yeh SEBI regulated nahi hai. Demo mein ₹{minimum} se shuru karein, 3% GST shamil hai. Hisaab ke liye amount batayein.",
     ),
     "gold_bare": (
         "What would you like to do with gold: ask a question, buy once, start a SIP, "
@@ -72,9 +100,9 @@ _TEXT: dict[str, tuple[str, str]] = {
         "paisa kab chahiye hoga? Main sirf digital gold mein transaction kar sakta hoon.",
     ),
     "itr_before": (
-        "The original ITR due dates for AY {ay} have passed. You can still file a "
-        "belated return by {deadline}.",
-        "AY {ay} ki original ITR due dates nikal chuki hain. Belated return "
+        "For AY {ay}, eligible taxpayers can generally file a "
+        "belated return by {deadline}. Check incometax.gov.in for your category and any extension.",
+        "AY {ay} ke liye eligible taxpayers belated return "
         "{deadline} tak file kar sakte hain.",
     ),
     "itr_after": (
@@ -241,9 +269,13 @@ _TEXT: dict[str, tuple[str, str]] = {
         "₹{amount} ki {frequency} SIP cancel kar di.",
     ),
     "sip_list": ("Your SIPs:\n{list}", "Aapki SIPs:\n{list}"),
+    "review_cancel": (
+        "Cancel these SIPs?\n{plans}\nReply 'yes' to cancel or 'no' to keep them. Existing gold stays in your ledger.",
+        "SIP band karein?\n{plans}\nBand karne ke liye haan, rakhne ke liye nahi. Purana gold rahega.",
+    ),
     "sip_how": (
         "A SIP buys gold on a schedule. Say for example 'SIP of 500 monthly', 'pause "
-        "my SIP', 'resume my SIP' or 'cancel my SIP'.",
+        "my SIP', 'resume my SIP' or 'cancel my SIP'. Cancellation needs confirmation. Only immediate changes are supported. Nothing changed.",
         "SIP tay schedule par gold khareedti hai. Jaise bolein: 'SIP of 500 "
         "monthly', 'pause my SIP', 'resume my SIP' ya 'cancel my SIP'.",
     ),

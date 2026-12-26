@@ -214,6 +214,15 @@ def confirm_quote(
     fields = (
         "txn_id quote_id amount_inr taxable_inr gst_inr grams rate_inr_per_gram"
     ).split()
+    if not receipt["replay"]:
+        obs.event(
+            "charge",
+            user_id=user_id,
+            txn_id=receipt["txn_id"],
+            order_id=quote_id,
+            amount_inr=receipt["amount_inr"],
+            payment=PAYMENT,
+        )
     obs.event(
         "purchase_replayed" if receipt["replay"] else "purchase_confirmed",
         user_id=user_id,
@@ -249,9 +258,7 @@ def _confirm_once(
             raise AppError(ErrorCode.QUOTE_NOT_FOUND, "Quote not found")
         status = quote["status"]
         if status in ("SUPERSEDED", "CANCELLED"):
-            raise AppError(
-                ErrorCode.INVALID_STATE, f"This quote is {status.lower()}"
-            )
+            raise AppError(ErrorCode.INVALID_STATE, f"This quote is {status.lower()}")
 
         expired = status == "EXPIRED" or (status == "OPEN" and _is_expired(quote))
         if expired:

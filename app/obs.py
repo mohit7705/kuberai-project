@@ -14,9 +14,10 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from pathlib import Path
 
-from app import clock
+from app import clock, locking
 
 MAX_TEXT = 2000
+ROTATE_BYTES = 8 * 1024 * 1024
 # Events that carry one ledger row: txn_id, amount_inr and grams.
 PURCHASE_EVENTS = (
     "purchase_confirmed",
@@ -69,15 +70,15 @@ def set_user(user_id: str) -> None:
     context()["user_id"] = user_id
 
 
-def _clean(value: object) -> object:
+def redact(value: object) -> object:
     if isinstance(value, str):
         for secret in _secrets:
             value = value.replace(secret, "[redacted]")
         return _KEY_SHAPES.sub("[redacted]", value)[:MAX_TEXT]
     if isinstance(value, dict):
-        return {key: _clean(item) for key, item in value.items()}
+        return {key: redact(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_clean(item) for item in value]
+        return [redact(item) for item in value]
     return value
 
 
@@ -92,15 +93,35 @@ def event(name: str, level: str = "info", **fields: object) -> None:
         "user_id": fields.pop("user_id", current["user_id"]),
         **fields,
     }
-    line = json.dumps(_clean(record), ensure_ascii=True, default=str) + "\n"
+    line = json.dumps(redact(record), ensure_ascii=True, default=str) + "\n"
     with _lock:
         try:
             sys.stdout.write(line)
             sys.stdout.flush()
-            if _path is not None:
+        except (OSError, ValueError) as error:
+            sys.stderr.write(f"stdout_failed error={type(error).__name__}\n")
+        if not _path:
+            return
+        try:
+            path = Path(_path)
+            with locking.log_writer(path):
+                if path.is_file() and path.stat().st_size >= ROTATE_BYTES:
+                    stamp = clock.now().strftime("%Y%m%d%H%M%S%f")
+                    index = 0
+                    while True:
+                        dest = path.with_name(f"{path.name}.{stamp}.{index:032d}")
+                        if not dest.exists():
+                            path.replace(dest)
+                            break
+                        index += 1
                 handle = os.open(_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
                 try:
-                    os.write(handle, line.encode("ascii"))
+                    data = memoryview(line.encode("ascii"))
+                    while data:
+                        count = os.write(handle, data)
+                        if not count:
+                            raise OSError("Write failed")
+                        data = data[count:]
                 finally:
                     os.close(handle)
         except (OSError, ValueError) as error:
@@ -109,6 +130,22 @@ def event(name: str, level: str = "info", **fields: object) -> None:
 
 def read_events(path: str) -> Iterator[dict]:
     """Every readable event in a log file. Damaged lines are skipped."""
+    for part in log_files(path):
+        yield from _read_one(part)
+
+
+def log_files(path):
+    current = Path(path)
+    if current.parent.is_dir():
+        for archive in sorted(current.parent.iterdir()):
+            if re.fullmatch(
+                re.escape(current.name) + r"\.\d{20}\.[0-9a-f]{32}", archive.name
+            ):
+                yield archive
+    yield current
+
+
+def _read_one(path):
     try:
         handle = open(path, encoding="utf-8", errors="replace")
     except FileNotFoundError:

@@ -143,3 +143,7 @@ export function forgetUser() {
     // Nothing was stored.
   }
 }
+
+export function getChat(userId, before) {
+  return request(forUser(userId) + "/chat" + (before ? "?before=" + encodeURIComponent(before) : ""));
+}

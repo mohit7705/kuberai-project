@@ -46,3 +46,9 @@ Each entry: wrong version, fixed version, why.
 - Fixed: with the price unavailable, the line says Confirm is hidden.
 - Why: the AI assumed no quote could arrive during an outage, but an open quote is reused.
   Found by a browser check.
+
+## Follow-up review
+
+The first half-lakh fix only protected a direct buy. A later conversation test reproduced a ₹1,00,000 quote after the asset menu. The fix now drops ambiguous candidates before saving the conversation. The same test covers foreign currency and SIP follow-ups.
+
+During the follow-up work, using a random suffix to order log archives produced an incorrect timeline when several rotations shared the same clock reading. A test with a fixed clock exposed this. Archives now have an ordered suffix within each timestamp.

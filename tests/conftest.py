@@ -37,6 +37,9 @@ def isolated_settings(monkeypatch, tmp_path):
         "LLM_TOTAL_TIMEOUT_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("SIP_POLL_SECONDS","0")
+    monkeypatch.delenv("ITR_AY",raising=False)
+    monkeypatch.delenv("ITR_BELATED_DEADLINE",raising=False)
     monkeypatch.setenv("LOG_PATH", str(tmp_path / "app.jsonl"))
 
 

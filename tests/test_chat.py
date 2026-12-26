@@ -415,9 +415,11 @@ def test_resume_cancel_and_named_sip(client):
     assert say(client, "pause my daily SIP")["action"] == "sip_paused"
     assert [p["status"] for p in plans(client)] == ["PAUSED", "ACTIVE"]
     assert say(client, "resume the 100 SIP")["action"] == "sip_resumed"
-    assert say(client, "cancel my 500 SIP")["action"] == "sip_cancelled"
+    assert say(client, "cancel my 500 SIP")["action"] == "cancel_proposed"
+    assert say(client,"yes")["action"] == "sip_cancelled"
     assert [p["status"] for p in plans(client)] == ["ACTIVE", "CANCELLED"]
-    assert say(client, "stop my sip")["action"] == "sip_cancelled"
+    assert say(client, "stop my sip")["action"] == "cancel_proposed"
+    assert say(client,"yes")["action"] == "sip_cancelled"
 
 
 @pytest.mark.parametrize(

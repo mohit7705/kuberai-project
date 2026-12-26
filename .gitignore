@@ -10,3 +10,10 @@ logs/
 *.db-shm
 .env.*
 !.env.example
+.turn-locks/
+*.zip
+*.jsonl*
+*.webm
+*.mp4
+.ruff_cache/
+!scripts/anomalies.jsonl

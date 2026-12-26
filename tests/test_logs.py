@@ -38,6 +38,7 @@ def journey(client):
     say(client, "pause my SIP")
     say(client, "resume my SIP")
     say(client, "cancel my SIP")
+    say(client, "yes")
     say(client, "buy gold worth 900", user="other")
     say(client, "yes", user="other")
 
@@ -200,3 +201,15 @@ def test_quote_changes_are_logged(client, time):
         "quote_cancelled",
         "quote_expired",
     } <= set(names(client))
+
+
+def test_screen_trace_shows_only_the_requested_user(client, capsys):
+    journey(client)
+    capsys.readouterr()
+    path = client.app.state.settings.log_path
+    assert main(["u1", "--compact", "--log", str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "buy gold worth 900" not in output
+    assert "buy gold worth 500" in output and "instalment_success" in output
+    assert "TOTAL purchases=2 amount_inr=600.00" in output
+    assert ledger(client)["transactions"][0]["txn_id"] not in output

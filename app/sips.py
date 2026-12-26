@@ -163,9 +163,7 @@ def _create_once(
         return response
 
 
-def _instalment(
-    conn: sqlite3.Connection, sip_id: str, due: date
-) -> sqlite3.Row | None:
+def _instalment(conn: sqlite3.Connection, sip_id: str, due: date) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT * FROM sip_instalments WHERE sip_id = ? AND due_date = ?",
         (sip_id, due.isoformat()),
@@ -279,9 +277,18 @@ def _log_instalment(result: dict) -> None:
     if status == "SUCCESS":
         fields = "txn_id amount_inr taxable_inr gst_inr grams rate_inr_per_gram"
         obs.event(
+            "charge",
+            **who,
+            due_date=result["due_date"],
+            txn_id=result["txn_id"],
+            amount_inr=result["amount_inr"],
+            payment="SIMULATED",
+        )
+        obs.event(
             "instalment_success",
             **who,
             source_type="SIP_INSTALMENT",
+            price_source=result["price_source"],
             status=status,
             due_date=result["due_date"],
             **{field: result[field] for field in fields.split()},
@@ -361,7 +368,7 @@ def _process(
             row = conn.execute(
                 "SELECT * FROM transactions WHERE id = ?", (txn_id,)
             ).fetchone()
-            result.update(txn_id=txn_id, **money_fields(row))
+            result.update(txn_id=txn_id, price_source=price.source, **money_fields(row))
             due = schedule.next_due(frequency, anchor, due)
 
     conn.execute(
@@ -378,6 +385,8 @@ def run_due(
     settings: Settings,
     prices: PriceService,
     as_of: str | None = None,
+    *,
+    due_only: bool = False,
 ) -> dict:
     today = clock.today()
     day = today if as_of is None else parse_date(as_of, "as_of")
@@ -393,7 +402,8 @@ def run_due(
 
     sips = conn.execute(
         "SELECT id, user_id, next_due_date FROM sips WHERE status = 'ACTIVE' "
-        "ORDER BY rowid"
+        "AND (?=0 OR next_due_date <= ?) ORDER BY rowid",
+        (int(due_only), day.isoformat()),
     ).fetchall()
     price: Price | None = None
     price_asked = False

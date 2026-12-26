@@ -1,0 +1,6 @@
+{"event":"charge","user_id":"demo","txn_id":"t1","order_id":"o1","amount_inr":"500.00"}
+{"event":"confirmation","user_id":"demo","txn_id":"t1","order_id":"o1","amount_inr":"500.00"}
+{"event":"charge","user_id":"demo","txn_id":"t1","order_id":"o1","amount_inr":"500.00"}
+{"event":"charge","user_id":"demo","txn_id":"t2","order_id":"o1","amount_inr":"500.00"}
+{"event":"confirmation","user_id":"demo","txn_id":"t2","order_id":"o1","amount_inr":"500.00"}
+{"event":"charge","user_id":"demo","txn_id":"t3","order_id":"o2","amount_inr":"10.00"}

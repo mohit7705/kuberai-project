@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from app import obs
 from app.config import Settings
 
+_IN_FLIGHT = threading.BoundedSemaphore(12)
 TIMEOUT_SECONDS = 4
 MIN_CONFIDENCE = Decimal("0.6")
 MAX_ANSWER_WORDS = 120
@@ -86,9 +87,7 @@ class GeminiTransport:
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"responseMimeType": "application/json"},
         }
-        with httpx.Client(
-            timeout=TIMEOUT_SECONDS, transport=self._transport
-        ) as client:
+        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self._transport) as client:
             response = client.post(
                 self._url, json=body, headers={"x-goog-api-key": self._api_key}
             )
@@ -126,9 +125,7 @@ class OpenAICompatibleTransport:
         }
         if self._reasoning_effort:
             body["reasoning_effort"] = self._reasoning_effort
-        with httpx.Client(
-            timeout=TIMEOUT_SECONDS, transport=self._transport
-        ) as client:
+        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self._transport) as client:
             response = client.post(
                 self._url,
                 json=body,
@@ -179,6 +176,8 @@ _FORBIDDEN = re.compile(
 def answer_problem(reply: str, intent: str) -> str | None:
     """Why this answer must not be shown, or None if it is acceptable."""
     text = " ".join(reply.lower().replace("’", "'").split())
+    if not text or any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        return "empty_or_invalid"
     if len(text.split()) > MAX_ANSWER_WORDS:
         return "too_long"
     # The only numbers the prompt lists are 3% GST and the ₹5 lakh insurance.
@@ -193,6 +192,13 @@ def answer_problem(reply: str, intent: str) -> str | None:
         return "forbidden_content"
     if intent in _MUST_MENTION_RISKS and not ("gst" in text and "sebi" in text):
         return "missing_risks"
+    if intent in _MUST_MENTION_RISKS and not re.search("gold|sona|सोना|सोने", text):
+        return "off_topic"
+    if intent == "GOLD_VS_FD" and not (
+        re.search(r"\b(fd|fixed deposit|fds)\b", text)
+        and re.search("gold|sona|सोना", text)
+    ):
+        return "off_topic"
     return None
 
 
@@ -228,7 +234,16 @@ def _call_within(
         except BaseException as error:  # handed to the waiting thread
             box.put((False, error))
 
-    threading.Thread(target=work, daemon=True).start()
+        finally:
+            _IN_FLIGHT.release()
+
+    if not _IN_FLIGHT.acquire(blocking=False):
+        raise BadOutput("busy")
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except BaseException:
+        _IN_FLIGHT.release()
+        raise
     try:
         ok, value = box.get(timeout=seconds)
     except queue.Empty:
@@ -252,7 +267,24 @@ def _error_code(error: Exception) -> str:
 def _json_reply(text: str) -> object:
     text = text.strip()
     fenced = _FENCE.fullmatch(text)
-    return json.loads(fenced[1] if fenced else text, parse_float=Decimal)
+
+    def unique(pairs):
+        obj = {}
+        for name, val in pairs:
+            if name in obj:
+                raise BadOutput()
+            obj[name] = val
+        return obj
+
+    def invalid(_):
+        raise BadOutput()
+
+    return json.loads(
+        fenced[1] if fenced else text,
+        parse_float=Decimal,
+        object_pairs_hook=unique,
+        parse_constant=invalid,
+    )
 
 
 class Assistant:
@@ -393,9 +425,7 @@ def _provider(name: str, settings: Settings) -> Provider | None:
 def build_assistant(settings: Settings) -> Assistant:
     names: tuple[str, ...] = ()
     if settings.llm_provider != "none":
-        names = tuple(
-            dict.fromkeys((settings.llm_provider, *settings.llm_fallbacks))
-        )
+        names = tuple(dict.fromkeys((settings.llm_provider, *settings.llm_fallbacks)))
     built = (_provider(name, settings) for name in names)
     return Assistant(
         providers=tuple(item for item in built if item is not None),

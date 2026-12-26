@@ -10,7 +10,7 @@ Return only this JSON, with no other text and no code fence:
 
 # Intents
 - GOLD_ADVICE: should I buy, is it a good time, is gold a good investment
-- GOLD_VS_FD: gold compared with a fixed deposit or another option
+- GOLD_VS_FD: gold compared with a fixed deposit only
 - FAMILY_CLAIM: someone else's claim about gold, asking whether it is true
 - GOLD_CALC: how much gold an amount buys, or what a weight costs
 - BUY: a clear instruction to buy gold now

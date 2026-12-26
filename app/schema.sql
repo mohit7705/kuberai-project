@@ -124,3 +124,18 @@ CREATE TABLE IF NOT EXISTS quote_requests (
     kind     TEXT NOT NULL CHECK (kind IN ('amount','grams')),
     units    INTEGER NOT NULL CHECK (units > 0)
 ) STRICT;
+
+CREATE INDEX IF NOT EXISTS due_active ON sips(next_due_date) WHERE status = 'ACTIVE';
+CREATE INDEX IF NOT EXISTS ledger_user ON transactions(user_id,created_at);
+
+CREATE TABLE IF NOT EXISTS chat_turns (
+    seq INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id),
+    message_id TEXT,
+    trace_id TEXT NOT NULL UNIQUE,
+    input_text TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id,message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS chat_by_user ON chat_turns(user_id,seq);

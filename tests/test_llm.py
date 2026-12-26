@@ -188,7 +188,7 @@ def test_missing_prompt_fails_clearly(tmp_path, name):
 
 def test_prompt_text_is_not_in_python_code():
     for name in ("classifier.md", "answer.md"):
-        lines = [l for l in llm.load_prompt(name).splitlines() if len(l) > 40]
+        lines = [line for line in llm.load_prompt(name).splitlines() if len(line) > 40]
         for path in llm.PROMPT_DIR.parent.glob("*.py"):
             source = path.read_text("utf-8")
             assert not any(line in source for line in lines), path.name

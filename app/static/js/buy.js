@@ -8,6 +8,7 @@ function moneyRows(data) {
     ["GST", `₹${data.gst_inr}`],
     ["Total", `₹${data.amount_inr}`, "total"],
     ["Gold", `${data.grams} g`],
+    ...(data.price_source?.endsWith(":cached") ? [["Source", "Recent cached rate"]] : []),
     ["Rate", `₹${data.rate_inr_per_gram} / g`],
   ];
 }

@@ -6,7 +6,6 @@ import httpx
 import pytest
 
 from app import db, obs
-from app.main import app
 from app.price import HttpPriceSource, PriceService, StaticPriceSource
 from tests.conftest import START
 

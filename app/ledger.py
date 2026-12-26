@@ -53,14 +53,25 @@ def money_fields(row: sqlite3.Row) -> dict[str, str]:
     }
 
 
-def user_ledger(conn: sqlite3.Connection, user_id: str) -> dict:
+def user_ledger(
+    conn: sqlite3.Connection, user_id: str, limit: int | None = None, offset: int = 0
+) -> dict:
     rows = conn.execute(
         "SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at, rowid",
         (user_id,),
     ).fetchall()
     total_paise = sum(row["amount_paise"] for row in rows)
     total_e4 = sum(row["grams_e4"] for row in rows)
+    page = {}
+    if limit is not None:
+        size = len(rows)
+        rows = rows[::-1][offset : offset + limit][::-1]
+        page = {
+            "next_offset": offset + limit if offset + limit < size else None,
+            "count": size,
+        }
     return {
+        **page,
         "user_id": user_id,
         "transactions": [
             {

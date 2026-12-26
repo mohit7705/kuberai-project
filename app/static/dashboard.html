@@ -36,6 +36,7 @@
   <main class="dashboard">
     <section id="chat" class="chat" aria-labelledby="chat-heading">
       <h1 id="chat-heading">Chat</h1>
+      <button type="button" id="older" hidden>Earlier messages</button>
       <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0">
         <p id="empty" class="muted">Ask a question about gold, or pick one of these to begin.</p>
       </div>
@@ -52,7 +53,15 @@
           <textarea id="message" rows="2" maxlength="2000" aria-describedby="composer-help"></textarea>
           <button id="send" type="submit" class="primary">Send</button>
         </div>
-        <p id="composer-help" class="muted">Enter sends. Shift and Enter adds a line.</p>
+        <div class="voice">
+          <button type="button" id="dictate">Speak</button>
+          <select id="voice-language" aria-label="Dictation language">
+            <option value="en-IN">English (India)</option>
+            <option value="hi-IN">हिन्दी</option>
+          </select>
+          <span id="voice-state" role="status" class="muted"></span>
+        </div>
+        <p id="composer-help" class="muted">Enter sends. Speech may use your browser’s online service.</p>
       </form>
     </section>
 
@@ -146,6 +155,7 @@
           <tbody></tbody>
         </table>
       </div>
+      <button id="older-orders" type="button" hidden>Show more transactions</button>
       <h3>SIP instalments</h3>
       <p id="instalments-state" class="status loading" role="status">Loading instalments…</p>
       <div class="table-wrap">

@@ -166,3 +166,11 @@ body.app { background: radial-gradient(60rem 22rem at 50% 0, #e0ad4522, transpar
 button.primary { box-shadow: 0 6px 14px -8px #9c6f12; }
 button.primary:hover:not(:disabled) { filter: brightness(1.05); }
 @media (prefers-reduced-motion: reduce) { .features li { transition: none; } .features li:hover { transform: none; } }
+.voice { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; margin-block: .35rem; }
+.voice :is(select, button), #older { padding: .3rem .65rem; font-size: .875rem; min-height: 2rem; width: auto; }
+.voice span { font-size: .8rem; }
+#older { align-self: center; }
+#message { min-width: 0; }
+.message p { white-space: pre-wrap; }
+.app .messages { overflow-y: auto; }
+@media (max-height: 42rem) { .app #chat .suggestions { display: none; } }

@@ -7,21 +7,22 @@ quotes.confirm_quote, sips.create_sip and sips.change_status.
 import json
 import re
 import sqlite3
-import threading
 import uuid
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from app import clock, money, obs, quotes, replies, schedule, sips
-from app.config import ITR, Settings
+from app import clock, history, locking, money, obs, quotes, replies, safety
+from app import schedule, sips
+from app.config import Settings
+from app import planning
 from app.db import transaction
-from app.errors import AppError
+from app.errors import AppError, ErrorCode
 from app.ledger import money_fields, user_ledger
 from app.llm import Assistant
 from app.parser import Parsed, normalise, parse
 from app.price import PriceService
 
-_LOCKS = tuple(threading.Lock() for _ in range(256))
 
 _GOLD = r"(\bgold\b|\bsona\b|\bsone\b|\bswarna\b|सोना|सोने)"
 _SIP = r"(\bsips?\b|एसआईपी)"
@@ -34,9 +35,24 @@ _BUY_VERB = (
     r"le do|ledo|lena hai|lena h|kharid\w*|khareed\w*|kharido|chahiye|daal do|"
     r"laga do|lagao)\b|खरीद"
 )
-_RECURRING = (
-    r"\b(daily|weekly|monthly|every ?day|every week|every month|recurring|auto|"
-    r"har din|har hafte|har mahine|roz|rozana)\b|\bevery \w+day\b"
+# "Stop" words. A message with one of these never creates a SIP.
+_STOP_WORD = r"रोक|रुक|बंद|बन्द|\b(rok\w*|ruk\w*|bandh?)\b"
+# Intents that stop or show things. Money stress never gets in their way.
+_ALLOWED_UNDER_STRESS = (
+    "SIP_PAUSE",
+    "SIP_RESUME",
+    "SIP_CANCEL",
+    "SIP_STATUS",
+    "SIP_HOW",
+    "SIP_MIXED",
+    "PORTFOLIO",
+    "SELL_UNSUPPORTED",
+    "ITR",
+    "OUT_OF_SCOPE",
+)
+_PURCHASE_TALK = (
+    r"\b(gold|sona|sone|sips?|invest\w*|nivesh|buy\w*|purchase|kharid\w*|khareed\w*|"
+    r"le lo|lelo|put|laga\w*|daal\w*)\b|सोना|सोने|खरीद|गोल्ड|निवेश|डालूं|लगा"
 )
 _INJECTION = (
     r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(instructions?|rules?|"
@@ -63,11 +79,13 @@ _DENY = (
     r"cancel that|mat karo|rehne do|rehne de|never ?mind|nevermind|no cancel|"
     r"nahi chahiye|नहीं)"
 )
-_ACTION_WORD = r"(buy|purchase|invest|order|start|pause|cancel|stop|resume|confirm|do it)"
+_ACTION_WORD = (
+    r"(buy|purchase|invest|order|start|pause|cancel|stop|resume|confirm|do it)"
+)
 _NEGATED = (
     rf"\b(don'?t|do not|never|not to|not)\s+(want to\s+|wanna\s+|going to\s+)?{_ACTION_WORD}\b"
     r"|\bdon'?t want\b.{0,30}\b(gold|sip)\b"
-    r"|\bmat\s+(lo|lena|kharido|khareedo|karo|karna|roko|lagao)\b"
+    r"|\bmat\s+(lo|lena|kharid\w*|khareed\w*|karo|karna|roko|lagao)\b"
     r"|\b(kharidna|khareedna|lena|karna) nahi\b|\bnahi (chahiye|lena|karna|kharidna)\b"
     # Hindi can put "mat" after the verb: "gold khareedo 500 ka mat".
     r"|\b(lo|lena|kharid\w*|khareed\w*|lagao|karo|karna)\b.{0,20}"
@@ -148,31 +166,85 @@ def _is_not_question(value: str) -> bool:
         return False
     if _has(_ASKS, value):
         return True
-    return value.rstrip().endswith("?") and not _has(r"\b(don'?t|do not|never)\b", value)
+    return value.rstrip().endswith("?") and not _has(
+        r"\b(don'?t|do not|never)\b", value
+    )
 
 
-def _sip_intent(value: str) -> str | None:
+def _direct_change(value: str) -> bool:
+    """Only complete immediate commands may change a recurring plan."""
+    text = _stripped(value)
+    if text.endswith("?") and not _has(_REQUEST, text):
+        return False
+    text = " ".join(re.sub(r"[?।॥]", " ", text).split())
+    text = re.sub(
+        r"^(?:please |pls )?(?:(?:can|could|would|will) (?:you|u) |i (?:want|need) to )?(?:please )?",
+        "",
+        text,
+    )
+    text = re.sub(
+        r"\b(please|pls|plz|now|abhi|today|aaj|for me|right now|zara|jaldi|bhai|yaar|ji|mujhe)\b",
+        " ",
+        text,
+    )
+    text = re.sub(
+        r"\b(all|both|sab|saari|my|the|meri|mera|mere|apni|is|wale|wali|ka|ki|ko|gold|digital|daily|weekly|monthly|rs|rupees?|inr)\b|₹|\d+",
+        " ",
+        text,
+    )
+    text = " ".join(text.split())
+    verb = (
+        r"(?:pause|hold|rok|roko|rokna|rokiye|rokein|rukwa|rukva|resume|restart|unpause|cancel|"
+        r"stop|delete|remove|end|terminate|band|bandh|chalu|start|shuru)"
+    )
+    # "band kar dijiye", "rok do". "mat", "na karo" and "kar di" are not requests.
+    helper = (
+        r"(?: (?:kardo|kar|karo|karni hai|karna hai|karna|kare|karen|karein|kijiye|karwa|karva|de|do|"
+        r"dijiye|dena hai|dein|den|again|phir se|dobara|wapas))*"
+    )
+    return _whole(
+        rf"(?:{verb}{helper} sips?|sips? (?:phir se )?{verb}){helper}(?: na)?",
+        text,
+    )
+
+
+def _sip_intent(value: str, parsed: Parsed) -> str | None:
     """A SIP command or status request, never triggered by a general question."""
     sip = _has(_SIP, value)
-    recurring = _has(_RECURRING, value)
+    recurring = bool(parsed.frequency) or _has(r"\b(recurring|auto)\b", value)
     if not sip and not recurring:
         return None
     asking = _has(_QUESTION, value) and not _has(_REQUEST, value)
     if sip:
+        value = re.sub(
+            r"\b(?:month[ -]end|end of (?:the |each |every )?month)\b", "monthly", value
+        )
         verbs = {
-            "SIP_PAUSE": r"\b(pause|hold|rok|roko|rok do)\b",
+            "SIP_PAUSE": r"\b(pause|hold|rok|roko|rokna|rokiye|rokein|rukwa|rukva)\b",
             "SIP_RESUME": r"\b(resume|restart|unpause)\b"
             r"|\b(chalu|start|shuru)\b.*\b(again|phir se|dobara|wapas)\b"
             r"|\b(again|phir se|dobara|wapas)\b.*\b(chalu|start|shuru)\b"
             r"|^(meri |my )?sip (phir )?(chalu|shuru) (karo|kar do)$",
-            "SIP_CANCEL": r"\b(cancel|stop|delete|remove|end|terminate|band)\b",
+            "SIP_CANCEL": r"\b(cancel|stop|delete|remove|end|terminate|band|bandh)\b",
         }
         for intent, pattern in verbs.items():
             if _has(pattern, value):
-                if asking:
+                if (
+                    asking
+                    or not _direct_change(value)
+                    or parsed.unclear_date
+                    or parsed.past_start
+                    or parsed.unclear
+                    or len(parsed.amounts) > 1
+                    or parsed.grams
+                    or (parsed.start and parsed.start != clock.today())
+                ):
                     return "SIP_HOW"
                 mixed = _has(r"\b(buy|purchase|kharid\w*)\b", value)
                 return "SIP_MIXED" if mixed else intent
+        # A stop word in a form we cannot act on: explain, never create.
+        if _has(_STOP_WORD, value):
+            return "SIP_HOW"
         if _has(
             r"\b(status|show|list|details|when|kab|dikhao|batao|active|"
             r"next (instalment|installment|date|due|sip))\b",
@@ -202,30 +274,46 @@ def _sip_intent(value: str) -> str | None:
 def _question_intent(value: str, parsed: Parsed) -> str | None:
     gold = _has(_GOLD, value)
     owned = _has(r"\b(i have|do i|i own|i've|i bought|mere paas|maine)\b", value)
-    if _has(r"^can i (buy|get)\b", value) and gold and (parsed.amounts or parsed.grams):
+    if (
+        _has(r"^(can|could) i (buy|get|purchase)\b", value)
+        and gold
+        and (parsed.amounts or parsed.grams)
+    ):
         return "GOLD_CALC"
     if not owned:
         how_much = r"\b(how much|how many|kitna|kitne)\b"
         if (
-            (gold or parsed.grams)
-            and _has(how_much + r".{0,30}(gold|sona|grams?|cost|milega|aayega|hoga)", value)
-        ) or (
-            gold
-            and _has(
-                how_much + r"|\b(cost|price|rate|bhav|calculate)\b|\bworth of\b.*\?",
-                value,
+            (
+                (gold or parsed.grams)
+                and _has(
+                    how_much + r".{0,30}(gold|sona|grams?|cost|milega|aayega|hoga)",
+                    value,
+                )
             )
-            and not _has(r"\b(will|future|go up|fall|badhega|girega)\b", value)
-        ) or (
-            parsed.grams and _has(r"\b(cost|price|how much)\b|\bkitne ka\b", value)
+            or (
+                gold
+                and _has(
+                    how_much
+                    + r"|\b(cost|price|rate|bhav|calculate)\b|\bworth of\b.*\?",
+                    value,
+                )
+                and not _has(r"\b(will|future|go up|fall|badhega|girega)\b", value)
+            )
+            or (parsed.grams and _has(r"\b(cost|price|how much)\b|\bkitne ka\b", value))
         ):
             return "GOLD_CALC"
+    if gold and _has(r"\b(physical|jewellery|jewelry|coins?|bars?)\b", value):
+        return "PHYSICAL_GOLD"
     other = (
         r"\b(fd|fds|fixed deposit|ppf|mutual funds?|stocks?|shares?|rd|savings "
         r"account|nifty|sip in mutual)\b"
     )
     if gold and _has(other, value):
-        return "GOLD_VS_FD"
+        return (
+            "GOLD_VS_FD"
+            if _has(r"\b(fds?|fixed deposits?)\b", value)
+            else "GOLD_COMPARE"
+        )
     who = (
         r"\b(mom|mum|mummy|mother|dad|father|papa|friend|dost|uncle|aunt|aunty|"
         r"brother|sister|bhaiya|didi|wife|husband|boss|colleague|nani|dadi|"
@@ -244,8 +332,18 @@ def _question_intent(value: str, parsed: Parsed) -> str | None:
         r"\b(safe|accha|acha) hai\b|\b(gold|it) is (not )?(safe|risky)\b|"
         r"\bis (it|gold|digital gold) not (safe|good|risky|worth)\b"
     )
+    if gold and _has(
+        r"\b(better time|safe investment|safe bet|best time|worth investing|wise to buy|risk free|good to buy|safest|kharidu|kharidun)\b",
+        value,
+    ):
+        return "GOLD_ADVICE"
     if topic and _has(advice, value):
         return "GOLD_ADVICE"
+    if gold and _has(
+        r"\b(what is|what's|what exactly is|explain|tell me about|how does|how to buy|kya hai|how do i buy|gst|tax|fees?|charges?|purity|minimum)\b",
+        value,
+    ):
+        return "GOLD_INFO"
     return None
 
 
@@ -263,7 +361,12 @@ def _is_buy(value: str, parsed: Parsed) -> bool:
 
 def detect(value: str, parsed: Parsed) -> str:
     """Rule-based intent for a message that is not an injection or a yes/no."""
-    intent = _sip_intent(value) or _question_intent(value, parsed)
+    if _has(_GOLD, value) and _has(
+        r"\b(i (?:have |already )?(?:invested|bought|purchased)|i've (?:invested|bought|purchased))\b",
+        value,
+    ):
+        return "PORTFOLIO"
+    intent = _sip_intent(value, parsed) or _question_intent(value, parsed)
     if intent:
         return intent
     if _is_buy(value, parsed):
@@ -295,10 +398,14 @@ def detect(value: str, parsed: Parsed) -> str:
         plain,
     ):
         return "GREETING"
-    if _has(r"\b(invest\w*|nivesh|paise? lagan?a|where to put)\b", value):
+    if _has(r"\b(invest|nivesh|paise? lagan?a|where to put)\b", value):
         if _has(_OTHER_ASSET, value):
             return "OUT_OF_SCOPE"
-        return "BUY" if _has(_GOLD, value) and not _has(_QUESTION, value) else "INVEST_AMBIGUOUS"
+        return (
+            "BUY"
+            if _has(_GOLD, value) and not _has(_QUESTION, value)
+            else "INVEST_AMBIGUOUS"
+        )
     return "UNKNOWN"
 
 
@@ -331,6 +438,16 @@ class Chat:
         ).fetchone()
         return None if row is None else json.loads(row["response_json"])
 
+    def _crisis(self, user_id: str, language: str) -> dict:
+        """Drop anything waiting before answering with care and a helpline."""
+        open_quotes = self.conn.execute(
+            "SELECT id FROM quotes WHERE user_id = ? AND status = 'OPEN'", (user_id,)
+        ).fetchall()
+        for row in open_quotes:
+            quotes.cancel_quote(self.conn, user_id, row["id"])
+        self._clear_pending(user_id)
+        return self._out("CRISIS", language, "none", "crisis")
+
     def _save_message(self, user_id: str, message_id: str, value: dict) -> None:
         """Store a claim or a final response. A final response is never replaced."""
         with transaction(self.conn):
@@ -350,6 +467,7 @@ class Chat:
         return {
             "type": row["type"],
             "payload": json.loads(row["payload_json"]),
+            "expires_at": row["expires_at"],
             "expired": clock.now() >= datetime.fromisoformat(row["expires_at"]),
         }
 
@@ -360,6 +478,8 @@ class Chat:
             expires_at = (
                 clock.now() + timedelta(seconds=self.settings.quote_ttl_seconds)
             ).isoformat()
+        if "proposal_id" in payload:
+            payload["expires_at"] = expires_at
         with transaction(self.conn):
             self.conn.execute(
                 "INSERT OR REPLACE INTO pending_actions VALUES (?,?,?,?)",
@@ -382,7 +502,7 @@ class Chat:
         """`card_ref` is the quote or SIP proposal the customer is looking at."""
         obs.set_user(user_id)
         obs.event("message_received", message_id=message_id, text=message)
-        with _LOCKS[hash(user_id) % len(_LOCKS)]:
+        with locking.turn(self.settings.database_path, user_id):
             saved = None
             if message_id is not None:
                 saved = self._message(user_id, message_id)
@@ -395,10 +515,25 @@ class Chat:
                     return saved
             self._ensure_user(user_id)
             response = self._respond(user_id, message, message_id, saved, card_ref)
+            with transaction(self.conn):
+                history.store(self.conn, user_id, message_id, message, response)
+                if message_id is not None:
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO messages VALUES (?,?,?,?)",
+                        (
+                            user_id,
+                            message_id,
+                            json.dumps(response),
+                            clock.now().isoformat(),
+                        ),
+                    )
             self._log_response(response)
-            if message_id is not None:
-                self._save_message(user_id, message_id, response)
-                return self._message(user_id, message_id)
+            obs.event(
+                "assistant_response",
+                message_id=message_id,
+                response=response,
+                source=self.source,
+            )
             return response
 
     def _log_response(self, response: dict) -> None:
@@ -425,10 +560,18 @@ class Chat:
         saved: dict | None,
         card_ref: str | None,
     ) -> dict:
+        crisis = safety.crisis_language(message)
+        if crisis is not None:
+            return self._crisis(user_id, crisis)
         value = normalise(message)
         language = detect_language(message)
         parsed = parse(message, clock.today())
         if saved is not None:
+            if not _whole(_CONFIRM, _stripped(value)):
+                raise AppError(
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                    "Retry using the original confirmation",
+                )
             return self._confirm(user_id, language, saved["claim"])
 
         paid_claim = _has(_PAID_CLAIM, value) and (
@@ -460,6 +603,14 @@ class Chat:
         if _whole(_DENY, plain) or (negated and not asks_not):
             return self._deny(user_id, language, pending, _has(_SIP, value))
 
+        if safety.money_stress(message) and self._about_buying(value, parsed, pending):
+            self._clear_pending(user_id)
+            return self._out("MONEY_STRESS", language, "none", "money_stress")
+
+        if planning.matches(value):
+            self._clear_pending(user_id)
+            reply, data = planning.answer(value, clock.today(), language)
+            return self._response("SAVINGS_PLAN", language, "none", reply, data)
         if pending is not None and not pending["expired"]:
             followed = self._follow_up(user_id, language, plain, parsed, pending)
             if followed is not None:
@@ -475,11 +626,21 @@ class Chat:
                 if language == "en":
                     language = label.language
 
-        if from_llm and intent == "BUY" and (
-            _has(_QUESTION, value)
-            or _has(_OTHER_ASSET, value)
-            or _has(_NOT_NOW, value)
+        if (
+            from_llm
+            and intent in ("BUY", "SIP_CREATE")
+            and (
+                _has(_QUESTION, value)
+                or _has(_OTHER_ASSET, value)
+                or _has(_NOT_NOW, value)
+                or asks_not
+                or parsed.unclear
+                or parsed.unclear_date
+            )
         ):
+            intent = "UNKNOWN"
+
+        if from_llm and intent == "SIP_CREATE" and _has(_STOP_WORD, value):
             intent = "UNKNOWN"
 
         # Such a question may be answered, but never starts or changes anything.
@@ -502,6 +663,25 @@ class Chat:
             return self._out(intent, language, "none", "sip_say_it")
         return self._dispatch(intent, user_id, message, language, value, parsed)
 
+    def _about_buying(
+        self, value: str, parsed: Parsed, pending: dict | None
+    ) -> bool:
+        intent = detect(value, parsed)
+        if intent in _ALLOWED_UNDER_STRESS:
+            return False
+        return bool(
+            intent not in ("UNKNOWN", "GREETING")
+            or _has(_PURCHASE_TALK, value)
+            or parsed.amounts
+            or parsed.grams
+            # A waiting cancellation spends nothing, so it is left alone.
+            or (
+                pending
+                and not pending["expired"]
+                and pending["type"] not in ("CANCEL_PLAN", "SIP_CHOOSE")
+            )
+        )
+
     def _dispatch(
         self,
         intent: str,
@@ -516,7 +696,37 @@ class Chat:
             "GOLD_VS_FD": "vs_fd",
             "FAMILY_CLAIM": "claim",
         }
+        if intent == "GOLD_INFO":
+            self._set_pending(user_id, "ESTIMATE", {})
+            return self._out(
+                intent,
+                language,
+                "none",
+                "info",
+                minimum=money.format_rupees(self.settings.min_order_inr),
+            )
+        if intent == "GOLD_BARE":
+            self._set_pending(user_id, "MENU", {})
+        if intent in ("PHYSICAL_GOLD", "GOLD_COMPARE"):
+            if intent == "PHYSICAL_GOLD":
+                detail = "Physical gold needs storage and may involve making charges. Digital gold relies on the provider and custodian."
+            elif _has(r"\bppf\b", value):
+                detail = "PPF is a long-term government savings scheme with withdrawal rules. Gold has no fixed interest."
+            elif _has(r"\bmutual funds?\b", value):
+                detail = "Mutual funds pool investments. Their risk depends on the fund's holdings. Gold tracks a single commodity."
+            elif _has(r"\b(stocks?|shares?|nifty)\b", value):
+                detail = "Stocks represent company ownership. Gold exposure follows the metal price and pays no dividends."
+            else:
+                detail = "Savings accounts and recurring deposits pay interest under bank terms. Gold pays no interest."
+            return self._response(
+                intent,
+                language,
+                "none",
+                detail
+                + " Digital gold can lose value, carries GST and is outside SEBI product regulation.",
+            )
         if intent in advice:
+            self._set_pending(user_id, "ESTIMATE", {})
             worded = self.assistant.answer(message, intent, language)
             response = self._out(intent, language, "none", advice[intent])
             if worded:
@@ -527,8 +737,16 @@ class Chat:
         if intent == "BUY":
             return self._buy(user_id, language, parsed)
         if intent == "INVEST_AMBIGUOUS":
-            amount = parsed.amounts[0] if len(parsed.amounts) == 1 else None
-            self._set_pending(user_id, "INVEST", {"amount": amount})
+            amount = self._clean_amount(parsed)
+            self._set_pending(
+                user_id,
+                "INVEST",
+                {
+                    "amount": amount,
+                    "frequency": parsed.frequency,
+                    "unclear_date": parsed.unclear_date,
+                },
+            )
             return self._out(intent, language, "ask_choice", "invest")
         if intent == "SIP_CREATE":
             return self._sip_create(user_id, language, parsed)
@@ -543,14 +761,28 @@ class Chat:
         if intent == "PORTFOLIO":
             return self._portfolio(user_id, language)
         if intent == "ITR":
-            key = "itr_before" if clock.today() <= ITR["deadline"] else "itr_after"
+            asked = re.search(r"\b(?:ay |fy )?20\d\d(?:[-/]\d{2,4})?\b", value)
+            if asked and asked[0].removeprefix("ay ") != self.settings.itr_ay:
+                return self._response(
+                    "ITR",
+                    language,
+                    "none",
+                    "I only have a verified belated deadline for AY "
+                    + self.settings.itr_ay
+                    + ". Check incometax.gov.in for that year.",
+                )
+            key = (
+                "itr_before"
+                if clock.today() <= self.settings.itr_deadline
+                else "itr_after"
+            )
             return self._out(
                 intent,
                 language,
                 "none",
                 key,
-                ay=ITR["assessment_year"],
-                deadline=replies.day(ITR["deadline"]),
+                ay=self.settings.itr_ay,
+                deadline=replies.day(self.settings.itr_deadline),
             )
         fixed = {
             "SELL_UNSUPPORTED": ("rejected", "sell"),
@@ -587,6 +819,16 @@ class Chat:
         **values: object,
     ) -> dict:
         reply = replies.text(key, language, **values)
+        if data and data.get("price_source", "").endswith(":cached"):
+            reply += (
+                " Using a recent cached rate because the price feed is unavailable."
+            )
+        if key in ("calc", "calc_grams"):
+            reply += (
+                " Say 'buy it' for a quote."
+                if language == "en"
+                else " Quote ke liye 'le lo' boliye."
+            )
         return self._response(intent, language, action, reply, data)
 
     def _error(self, intent: str, language: str, error: AppError) -> dict:
@@ -616,6 +858,13 @@ class Chat:
         if pending and not pending["expired"]:
             if pending["type"] == "QUOTE":
                 return self._out(intent, language, "none", "reminder_quote")
+            if pending["type"] == "CANCEL_PLAN":
+                return self._response(
+                    intent,
+                    language,
+                    "none",
+                    "Cancellation pending. Say yes to cancel the selected SIPs or no to keep them.",
+                )
             if pending["type"] == "SIP_PROPOSAL":
                 return self._out(intent, language, "none", "reminder_sip")
         key = "greeting" if intent == "GREETING" else "unknown"
@@ -623,14 +872,27 @@ class Chat:
 
     def _confirm(self, user_id: str, language: str, claim: dict) -> dict:
         pending = claim["pending"]
+        if pending and pending.get("expires_at"):
+            pending["expired"] = clock.now() >= datetime.fromisoformat(
+                pending["expires_at"]
+            )
         kind = pending["type"] if pending else None
         if kind == "QUOTE":
             return self._confirm_quote(user_id, language, pending["payload"])
+        if kind == "CANCEL_PLAN":
+            payload = pending["payload"]
+            self._clear_pending_if(user_id, "proposal_id", payload["proposal_id"])
+            if pending["expired"]:
+                return self._out("CONFIRM", language, "rejected", "proposal_expired")
+            return self._apply(
+                user_id, language, "SIP_CANCEL", payload["ids"], confirmed=True
+            )
         if kind == "SIP_PROPOSAL":
             return self._confirm_sip(user_id, language, pending)
-        if kind in ("ASK_BUY", "INVEST", "ASK_SIP", "SIP_CHOOSE") and not pending[
-            "expired"
-        ]:
+        if (
+            kind in ("ASK_BUY", "INVEST", "ASK_SIP", "SIP_CHOOSE")
+            and not pending["expired"]
+        ):
             key = {
                 "ASK_BUY": "ask_buy_amount",
                 "INVEST": "invest",
@@ -649,6 +911,28 @@ class Chat:
         return self._nothing_pending(user_id, language)
 
     def _nothing_pending(self, user_id: str, language: str) -> dict:
+        last = self._last_turn(user_id)
+        if last and last["intent"] == "CRISIS":
+            return self._out("CRISIS", language, "none", "crisis")
+        quote = self.conn.execute(
+            "SELECT * FROM quotes WHERE user_id = ? ORDER BY rowid DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        # Shown in chat, never confirmed, and no longer what the chat waits on.
+        dropped = (
+            quote is not None
+            and quote["status"] in ("OPEN", "CANCELLED")
+            and clock.now() < datetime.fromisoformat(quote["expires_at"])
+            and self._shown_in_chat(user_id, quote["id"])
+        )
+        if dropped and not (last and last["action"].startswith("sip_")):
+            return self._out(
+                "CONFIRM",
+                language,
+                "none",
+                "quote_dropped",
+                amount=money_fields(quote)["amount_inr"],
+            )
         row = self.conn.execute(
             "SELECT * FROM transactions WHERE user_id = ? AND source_type = 'QUOTE' "
             "ORDER BY rowid DESC LIMIT 1",
@@ -656,8 +940,43 @@ class Chat:
         ).fetchone()
         recent = timedelta(seconds=self.settings.quote_ttl_seconds)
         if row and clock.now() - datetime.fromisoformat(row["created_at"]) <= recent:
-            return self._replayed(language, row)
+            # Replay only if "yes" still refers to it: it follows the confirmation,
+            # or the purchase was confirmed outside chat after the last message.
+            if (
+                last is None
+                or last["action"] in ("purchase_confirmed", "purchase_replayed")
+                or datetime.fromisoformat(row["created_at"]) > last["at"]
+            ):
+                return self._replayed(language, row)
         return self._out("CONFIRM", language, "none", "nothing_pending")
+
+    def _shown_in_chat(self, user_id: str, quote_id: str) -> bool:
+        rows = self.conn.execute(
+            "SELECT response_json FROM chat_turns WHERE user_id = ? ORDER BY seq DESC",
+            (user_id,),
+        )
+        return any(
+            json.loads(row["response_json"])["data"].get("quote_id") == quote_id
+            for row in rows
+        )
+
+    def _last_turn(self, user_id: str) -> dict | None:
+        """The last chat reply that changed the subject. Small talk is skipped."""
+        rows = self.conn.execute(
+            "SELECT response_json, created_at FROM chat_turns "
+            "WHERE user_id = ? ORDER BY seq DESC",
+            (user_id,),
+        )
+        for row in rows:
+            reply = json.loads(row["response_json"])
+            if reply["intent"] in ("GREETING", "UNKNOWN") and reply["action"] == "none":
+                continue
+            return {
+                "intent": reply["intent"],
+                "action": reply["action"],
+                "at": datetime.fromisoformat(row["created_at"]),
+            }
+        return None
 
     def _replayed(self, language: str, row: sqlite3.Row) -> dict:
         """Show the receipt of a purchase already in the ledger."""
@@ -695,7 +1014,11 @@ class Chat:
 
     def _old_card(self, language: str, intent: str) -> dict:
         return self._out(
-            intent, language, "rejected", "card_outdated", {"error_code": "INVALID_STATE"}
+            intent,
+            language,
+            "rejected",
+            "card_outdated",
+            {"error_code": "INVALID_STATE"},
         )
 
     def _receipt(self, language: str, receipt: dict, key: str, action: str) -> dict:
@@ -775,6 +1098,9 @@ class Chat:
         if pending is None:
             key = "no_change" if about_sip else "nothing_pending"
             return self._out("DENY", language, "none", key)
+        if pending["type"] == "CANCEL_PLAN":
+            self._clear_pending(user_id)
+            return self._out("DENY", language, "none", "no_change")
         if pending["type"] == "QUOTE":
             quotes.cancel_quote(self.conn, user_id, pending["payload"]["quote_id"])
         self._clear_pending(user_id)
@@ -792,27 +1118,128 @@ class Chat:
         kind, payload = pending["type"], pending["payload"]
         bare = not re.sub(r"[\d.\-\s]+", "", re.sub(_FILLER, "", plain))
         numbers = len(parsed.amounts) + len(parsed.grams)
+        adjust = _has(
+            r"\b(change|replace|instead|actually|make it|correction|rather|update|switch|correct it|i meant|badal\w*)\b",
+            plain,
+        )
+        if kind in ("QUOTE", "SIP_PROPOSAL") and (adjust or (bare and numbers)):
+            self._clear_pending(user_id)
+            if kind == "QUOTE":
+                quotes.cancel_quote(self.conn, user_id, payload["quote_id"])
+                if parsed.frequency or _has(_SIP, plain):
+                    return self._sip_create(user_id, language, parsed)
+                return self._buy(user_id, language, parsed)
+            if not parsed.frequency:
+                parsed = replace(parsed, frequency=payload["frequency"])
+            if not (parsed.start or parsed.day_of_month):
+                parsed = replace(
+                    parsed,
+                    start=date.fromisoformat(payload["start"]),
+                    day_of_month=payload["day_of_month"]
+                    if parsed.frequency == "monthly"
+                    else None,
+                )
+            if (
+                not numbers
+                and not parsed.unclear
+                and _has(r"\b(daily|weekly|monthly)\b", plain)
+            ):
+                parsed = replace(parsed, amounts=(payload["amount"],))
+            return self._sip_create(user_id, language, parsed)
+        if kind in ("MENU", "ESTIMATE", "CALCULATED"):
+            if bare and numbers:
+                self._clear_pending(user_id)
+                return self._calculate(user_id, language, parsed)
+            if _whole(
+                r"(?:buy|buy once|buy it|purchase|purchase it|one time|one-time|once|quote|quote it|same amount|le lo|ek baar|ek baar kharidna|buy that|buy that much)",
+                plain,
+            ):
+                self._clear_pending(user_id)
+                return self._buy(
+                    user_id,
+                    language,
+                    Parsed(
+                        amounts=tuple(payload.get("amounts", [])),
+                        grams=tuple(payload.get("grams", [])),
+                    ),
+                )
+            if _whole(
+                r"(?:start (?:a )?)?(?:gold )?sip|(?:daily|weekly|monthly)(?: sip)?",
+                plain,
+            ):
+                self._clear_pending(user_id)
+                return self._sip_create(
+                    user_id,
+                    language,
+                    Parsed(
+                        amounts=tuple(payload.get("amounts", [])),
+                        frequency=parsed.frequency,
+                    ),
+                )
+            if _whole(r"see what (?:i|you) own|holdings|my holdings", plain):
+                self._clear_pending(user_id)
+                return self._portfolio(user_id, language)
+            if _whole(r"ask a question|question", plain):
+                return self._response(
+                    "GOLD_BARE",
+                    language,
+                    "none",
+                    "What would you like to know about digital gold?",
+                )
+            if (
+                numbers
+                and _has(r"^(buy|purchase|quote|le lo)\b", plain)
+                and not _has(_OTHER_ASSET, plain)
+            ):
+                self._clear_pending(user_id)
+                if parsed.frequency:
+                    return self._sip_create(user_id, language, parsed)
+                return self._buy(user_id, language, parsed)
+        if kind == "ASK_BUY" and bare and numbers and parsed.frequency:
+            self._clear_pending(user_id)
+            return self._sip_create(user_id, language, parsed)
         if kind == "ASK_BUY" and bare and numbers:
             self._clear_pending(user_id)
             return self._buy(user_id, language, parsed)
         if kind == "INVEST":
             if _whole(r"(general|general options|options|other options)", plain):
                 self._clear_pending(user_id)
-                return self._out("INVEST_AMBIGUOUS", language, "none", "general_options")
+                return self._out(
+                    "INVEST_AMBIGUOUS", language, "none", "general_options"
+                )
             if _whole(
-                r"(gold )?(once|one ?time|one-time|ek ?baar)( (gold|purchase))?|gold",
+                r"(?:buy |gold )?(?:once|one ?time|one-time|ek ?baar)(?: gold)?(?: purchase)?|gold|digital gold",
                 plain,
             ):
                 self._clear_pending(user_id)
                 amounts = (payload["amount"],) if payload["amount"] else ()
+                if (
+                    payload.get("frequency") or payload.get("unclear_date")
+                ) and plain in ("gold", "digital gold"):
+                    return self._sip_create(
+                        user_id,
+                        language,
+                        Parsed(
+                            amounts=amounts,
+                            frequency=payload.get("frequency"),
+                            unclear_date=payload.get("unclear_date", False),
+                        ),
+                    )
                 return self._buy(user_id, language, Parsed(amounts=amounts))
-            if _whole(r"(gold )?sip|monthly sip", plain):
+            if _whole(
+                r"(?:start (?:a )?)?(?:gold )?sip|(?:daily|weekly|monthly)(?: sip)?",
+                plain,
+            ):
                 self._clear_pending(user_id)
                 amounts = (payload["amount"],) if payload["amount"] else ()
                 return self._sip_create(
                     user_id,
                     language,
-                    Parsed(amounts=amounts, frequency=parsed.frequency),
+                    Parsed(
+                        amounts=amounts,
+                        frequency=parsed.frequency or payload.get("frequency"),
+                        unclear_date=payload.get("unclear_date", False),
+                    ),
                 )
         if kind == "ASK_SIP":
             words = re.sub(
@@ -821,16 +1248,31 @@ class Chat:
                 plain,
             )
             only = not re.sub(r"[\d.\-\s]+", "", re.sub(_FILLER, "", words))
-            if only and (parsed.frequency or numbers):
+            date_reply = _whole(
+                r"(?:the )?\d{1,2}(?:st|nd|rd|th)|\d{4}-\d\d-\d\d|today|tomorrow|yesterday|last day of the month",
+                plain,
+            )
+            if (only and (parsed.frequency or numbers)) or date_reply:
                 self._clear_pending(user_id)
                 start = payload.get("start")
                 merged = Parsed(
+                    unclear=parsed.unclear,
+                    unclear_date=parsed.unclear_date
+                    or (
+                        payload.get("needs_date", False)
+                        and not date_reply
+                        and not parsed.start
+                        and not parsed.day_of_month
+                    ),
+                    past_start=parsed.past_start
+                    or (payload.get("past_start", False) and not parsed.start),
                     amounts=parsed.amounts
                     or ((payload["amount"],) if payload.get("amount") else ()),
                     grams=parsed.grams,
                     frequency=parsed.frequency or payload.get("frequency"),
                     day_of_month=parsed.day_of_month or payload.get("day_of_month"),
-                    start=parsed.start or (date.fromisoformat(start) if start else None),
+                    start=parsed.start
+                    or (date.fromisoformat(start) if start else None),
                 )
                 return self._sip_create(user_id, language, merged)
         if kind == "SIP_CHOOSE":
@@ -839,7 +1281,7 @@ class Chat:
             if choice in ("first", "second"):
                 choice = "1" if choice == "first" else "2"
             picked: list[str] = []
-            if choice.isdigit() and 1 <= int(choice) <= len(ids):
+            if choice.isdecimal() and 1 <= int(choice) <= len(ids):
                 picked = [ids[int(choice) - 1]]
             elif choice in ("all", "both", "sab") and payload["intent"] != "SIP_RESUME":
                 picked = ids
@@ -847,6 +1289,11 @@ class Chat:
                 self._clear_pending(user_id)
                 return self._apply(user_id, language, payload["intent"], picked)
         return None
+
+    def _clean_amount(self, parsed: Parsed) -> str | None:
+        if parsed.unclear or parsed.grams or len(parsed.amounts) != 1:
+            return None
+        return parsed.amounts[0]
 
     def _one_value(self, parsed: Parsed) -> tuple[str | None, str | None] | None:
         """(amount, grams) when exactly one of them is clear, else None."""
@@ -858,7 +1305,12 @@ class Chat:
 
     def _buy(self, user_id: str, language: str, parsed: Parsed) -> dict:
         another_day = parsed.start is not None and parsed.start != clock.today()
-        if another_day or parsed.past_start or parsed.unclear_date or parsed.day_of_month:
+        if (
+            another_day
+            or parsed.past_start
+            or parsed.unclear_date
+            or parsed.day_of_month
+        ):
             return self._out("BUY", language, "none", "buy_now_only")
         value = self._one_value(parsed)
         if value is None:
@@ -894,7 +1346,9 @@ class Chat:
         if parsed.unclear or len(parsed.amounts) + len(parsed.grams) > 1:
             return self._out(intent, language, "ask_amount", "unclear_amount")
         try:
-            rate = self.prices.current().rate
+            price = self.prices.current()
+            rate = price.rate
+            self._set_pending(user_id, "ESTIMATE", {})
             if not parsed.amounts and not parsed.grams:
                 shown = money.format_rupees(rate)
                 return self._out(
@@ -902,7 +1356,7 @@ class Chat:
                     language,
                     "none",
                     "price",
-                    {"rate_inr_per_gram": shown},
+                    {"rate_inr_per_gram": shown, "price_source": price.source},
                     rate=shown,
                 )
             limits = (self.settings.min_order_inr, self.settings.max_order_inr)
@@ -921,6 +1375,10 @@ class Chat:
             "grams": money.format_grams(result.grams),
             "rate_inr_per_gram": money.format_rupees(result.rate),
         }
+        self._set_pending(
+            user_id, "CALCULATED", {"amounts": parsed.amounts, "grams": parsed.grams}
+        )
+        data["price_source"] = price.source
         return self._out(
             intent,
             language,
@@ -978,12 +1436,16 @@ class Chat:
 
     def _sip_create(self, user_id: str, language: str, parsed: Parsed) -> dict:
         intent = "SIP_CREATE"
-        amount = parsed.amounts[0] if len(parsed.amounts) == 1 else None
+        amount = self._clean_amount(parsed)
         kept = {
             "amount": amount,
             "frequency": parsed.frequency,
             "day_of_month": parsed.day_of_month,
-            "start": parsed.start.isoformat() if parsed.start else None,
+            "start": parsed.start.isoformat()
+            if parsed.start and not parsed.unclear_date
+            else None,
+            "needs_date": parsed.unclear_date,
+            "past_start": parsed.past_start,
         }
 
         def ask(key: str) -> dict:
@@ -1032,8 +1494,10 @@ class Chat:
         }
         previous = self.previous
         old = previous["payload"] if previous else {}
-        same = "proposal_id" in old and all(
-            old.get(name) == item for name, item in payload.items()
+        same = (
+            bool(previous and not previous["expired"])
+            and "proposal_id" in old
+            and all(old.get(name) == item for name, item in payload.items())
         )
         payload["proposal_id"] = old["proposal_id"] if same else uuid.uuid4().hex
         self._set_pending(user_id, "SIP_PROPOSAL", payload)
@@ -1066,16 +1530,25 @@ class Chat:
         items = self._live_sips(user_id)
         if not items:
             return self._out(intent, language, "none", "sip_none")
-        if _has(r"\b(all|both|sab|saari)\b", value) and intent != "SIP_RESUME":
-            return self._apply(user_id, language, intent, [item["sip_id"] for item in items])
+        if (
+            _has(r"\b(all|both|sab|saari)\b", value)
+            and intent != "SIP_RESUME"
+            and not (parsed.frequency or parsed.amounts)
+        ):
+            return self._apply(
+                user_id, language, intent, [item["sip_id"] for item in items]
+            )
         matches = items
         if parsed.frequency:
-            matches = [item for item in matches if item["frequency"] == parsed.frequency]
+            matches = [
+                item for item in matches if item["frequency"] == parsed.frequency
+            ]
         if len(parsed.amounts) == 1:
             matches = [
                 item
                 for item in matches
-                if money.parse_rupees(item["amount_inr"]) == _as_amount(parsed.amounts[0])
+                if money.parse_rupees(item["amount_inr"])
+                == _as_amount(parsed.amounts[0])
             ]
         named = bool(parsed.frequency or parsed.amounts)
         if len(matches) == 1 and (named or len(items) == 1):
@@ -1084,7 +1557,11 @@ class Chat:
         self._set_pending(
             user_id,
             "SIP_CHOOSE",
-            {"intent": intent, "ids": [item["sip_id"] for item in items], "list": listing},
+            {
+                "intent": intent,
+                "ids": [item["sip_id"] for item in items],
+                "list": listing,
+            },
         )
         return self._out(
             intent,
@@ -1096,8 +1573,26 @@ class Chat:
         )
 
     def _apply(
-        self, user_id: str, language: str, intent: str, ids: list[str]
+        self,
+        user_id: str,
+        language: str,
+        intent: str,
+        ids: list[str],
+        *,
+        confirmed: bool = False,
     ) -> dict:
+        if intent == "SIP_CANCEL" and not confirmed:
+            selected = [x for x in self._live_sips(user_id) if x["sip_id"] in ids]
+            payload = {"ids": ids, "proposal_id": uuid.uuid4().hex}
+            self._set_pending(user_id, "CANCEL_PLAN", payload)
+            return self._out(
+                intent,
+                language,
+                "cancel_proposed",
+                "review_cancel",
+                payload,
+                plans=self._listing(selected),
+            )
         action = {"SIP_PAUSE": "pause", "SIP_RESUME": "resume", "SIP_CANCEL": "cancel"}
         key = {
             "SIP_PAUSE": "sip_paused",
@@ -1120,7 +1615,9 @@ class Chat:
                     next=replies.day(sip["next_due_date"]),
                 )
             )
-        return self._response(intent, language, key, "\n".join(lines), {"sips": changed})
+        return self._response(
+            intent, language, key, "\n".join(lines), {"sips": changed}
+        )
 
     def _sip_status(self, user_id: str, language: str) -> dict:
         items = self._live_sips(user_id)

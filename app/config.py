@@ -1,6 +1,7 @@
 """Load and validate every setting. A bad value stops startup."""
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -45,6 +46,9 @@ class Settings:
     meta_api_key: str = field(repr=False)
     meta_model: str
     log_path: str
+    sip_poll_seconds: int
+    itr_ay: str
+    itr_deadline: date
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -113,7 +117,26 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
             f"LLM_FALLBACKS may list only gemini, openrouter and meta (got {fallbacks})"
         )
 
+    ay = text("ITR_AY", ITR["assessment_year"])
+    try:
+        deadline = date.fromisoformat(
+            text("ITR_BELATED_DEADLINE", ITR["deadline"].isoformat())
+        )
+        if (
+            not re.fullmatch(r"[0-9]{4}-[0-9]{2}", ay)
+            or int(ay[-2:]) != (int(ay[:4]) + 1) % 100
+            or deadline.year not in (int(ay[:4]), int(ay[:4]) + 1)
+        ):
+            raise ValueError
+    except ValueError:
+        problems.append(
+            "ITR_AY and ITR_BELATED_DEADLINE must be a matching assessment year and ISO date"
+        )
+        deadline = ITR["deadline"]
     settings = Settings(
+        sip_poll_seconds=seconds("SIP_POLL_SECONDS", "60", 0),
+        itr_ay=ay,
+        itr_deadline=deadline,
         gold_rate_inr=rupees("GOLD_RATE_INR", "15000.00"),
         price_source=price_source,
         price_url=price_url,

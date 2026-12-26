@@ -26,16 +26,25 @@ export function startHistory() {
   const plansState = document.getElementById("instalments-state");
   const plans = document.getElementById("instalments");
   let loaded = false;
+  const more = document.getElementById("older-orders");
+  let visible = 25;
+  let current;
+  more.addEventListener("click", () => {
+    visible += 25;
+    if (current) showLedger(current);
+  });
 
   function showLedger(book) {
     loaded = true;
+    current = book;
+    more.hidden = book.transactions.length <= visible;
     totals.hidden = false;
     document.getElementById("total-amount").textContent = `₹${book.total_amount_inr}`;
     document.getElementById("total-grams").textContent = `${book.total_grams} g`;
     table.hidden = !book.transactions.length;
     setStatus(state, "", book.transactions.length ? "" : "No purchases yet.");
     // Newest first.
-    table.tBodies[0].replaceChildren(...book.transactions.map((item) => row([
+    table.tBodies[0].replaceChildren(...book.transactions.slice(-visible).map((item) => row([
       ["Type", TYPE[item.source_type]],
       ["Time (IST)", dateTime(item.created_at)],
       ["Amount", `₹${item.amount_inr}`],

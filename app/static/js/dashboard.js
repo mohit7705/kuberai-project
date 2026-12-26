@@ -98,6 +98,9 @@ function start() {
   showPrice();
   showModel();
   setInterval(showPrice, PRICE_REFRESH_MS);
+  setInterval(() => {
+    if (document.visibilityState === "visible") refresh();
+  }, 15000);
 }
 
 if (userId) start();

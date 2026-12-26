@@ -1,45 +1,30 @@
 # AI disclosure
 
-AI tools wrote much of this project's code, tests and documents. Earlier project notes also
-report Claude (Anthropic) use; this packaging step was implemented with GitHub Copilot in
-VS Code. More cases are in [AI_LOG.md](AI_LOG.md).
+Earlier project notes record Claude for implementation and GitHub Copilot in VS Code for packaging. OpenAI ChatGPT with Codex reviewed the supplied implementation, reproduced bugs, wrote changes and tests, generated documentation and automated a local browser walkthrough. The commit history includes AI-authored changes. The walkthrough uses simulated money.
 
-## One real mistake: "half a lakh" (AI_LOG.md entry 1)
+## A case where plausible code was wrong
 
-Message: `buy gold for half a lakh` (that is, ₹50,000).
+The original fraction fix detected ambiguity but left a candidate number in the parser. The single-message test passed. The following two-turn example exposed a different route.
 
-**Wrong version.** The parser handled "a lakh" and ignored the word before it, so the
-message read as ₹1,00,000, twice what was asked, with nothing marked as doubtful.
+1. Send “I want to invest half a lakh”.
+2. Choose “gold”.
 
-**Fixed version.** In `app/parser.py`, `_words_to_digits` marks the amount unclear when it
-sees such a word, so chat asks for the figure and creates no quote:
+The earlier branch in the router stored the parser’s only candidate, even if the parser had marked it unclear.
 
 ```python
-        if word in (
-            "saadhe",
-            "sade",
-            "sadhe",
-            "paune",
-            "sava",
-            "half",
-            "quarter",
-            "aadha",
-            "aadhe",
-            "couple",
-            "few",
-        ):
-            unclear = True
+amount = parsed.amounts[0] if len(parsed.amounts) == 1 else None
+self._set_pending(user_id, "INVEST", {"amount": amount})
 ```
 
-Output of `parse("buy gold for half a lakh", ...)`:
+That produced a ₹1,00,000 quote for an expression meaning ₹50,000. The revised code separates a candidate from an amount safe to carry to the next turn.
 
-| Version | amounts | unclear |
-| --- | --- | --- |
-| Without the guard | `100000` | `False` |
-| Current | `100000` | `True` |
+```python
+def _clean_amount(self, parsed: Parsed) -> str | None:
+    if parsed.unclear or parsed.grams or len(parsed.amounts) != 1:
+        return None
+    return parsed.amounts[0]
+```
 
-The original wrong file was not kept. The "without the guard" row was reproduced by
-removing the `"half"` line from a copy of the current parser and running it.
+“Gold” now selects an asset. It leaves the amount unresolved. “Monthly” after “start a SIP of half a lakh” leaves the same uncertainty. A subsequent “yes” cannot create a plan or a financial entry.
 
-The amount is still read as 100000 inside the parser; the flag is what stops the quote.
-`tests/test_chat.py::test_wording_that_must_not_become_a_quote` covers this message.
+The previous and corrected blocks can be checked in the repository history. The regression is in `tests/test_journeys.py::test_unresolved_amount_never_returns`. The corrected implementation was also AI-assisted. Earlier single-turn examples are in [the AI log](AI_LOG.md).

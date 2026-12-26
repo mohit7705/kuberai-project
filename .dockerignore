@@ -9,3 +9,11 @@
 .pytest_cache
 data
 logs
+*.zip
+*.db*
+*.jsonl*
+*.mp4
+*.webm
+.ruff_cache
+**/.turn-locks
+!scripts/anomalies.jsonl

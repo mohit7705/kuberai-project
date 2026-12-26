@@ -1,8 +1,9 @@
 // The chat panel. It shows what the server says and never works out money.
-import { newMessageId, sendChat } from "./api.js";
+import { enableVoice } from "./voice.js";
+import { newMessageId, sendChat, getChat, serverNow } from "./api.js";
 import { dayText, element, istTime, slip } from "./ui.js";
 
-const CARD_ACTIONS = ["quote_created", "sip_proposed"];
+const CARD_ACTIONS = ["quote_created", "sip_proposed", "cancel_proposed"];
 
 // Does this reply leave the server's waiting quote or proposal in place?
 function keepsCard(response) {
@@ -60,7 +61,8 @@ export function startChat({ userId, onReply, onProblem }) {
   function makeCard(response) {
     const data = response.data;
     const isQuote = response.action === "quote_created";
-    const box = isQuote
+    const cancel = response.action === "cancel_proposed";
+    const box = cancel ? element("div", "slip") : isQuote
       ? slip("Your quote", [
           ["Gold value", `₹${data.taxable_inr}`],
           [`GST (${data.gst_percent}%)`, `₹${data.gst_inr}`],
@@ -77,8 +79,8 @@ export function startChat({ userId, onReply, onProblem }) {
         ]);
     const ref = isQuote ? data.quote_id : data.proposal_id;
     const actions = element("div", "actions");
-    const yes = element("button", "primary", "Confirm");
-    const no = element("button", "", "Cancel");
+    const yes = element("button", "primary", cancel ? "Yes, cancel SIP" : "Confirm");
+    const no = element("button", "", cancel ? "Keep SIP" : "Cancel");
     const status = element("p", "muted", "Nothing is charged yet. Payment is simulated.");
     for (const [button, text] of [[yes, "yes"], [no, "no"]]) {
       button.type = "button";
@@ -89,8 +91,15 @@ export function startChat({ userId, onReply, onProblem }) {
       });
       actions.append(button);
     }
+    if (cancel) status.textContent = "No changes yet.";
     box.append(actions, status);
     card = { ref, isQuote, buttons: [yes, no], status };
+    if (data.expires_at) {
+      const original = card;
+      setTimeout(() => {
+        if (original === card) closeCard("Expired. Ask for a new review.");
+      }, Math.max(0, Date.parse(data.expires_at) - serverNow()));
+    }
     return box;
   }
 
@@ -101,6 +110,7 @@ export function startChat({ userId, onReply, onProblem }) {
         purchase_confirmed: "Confirmed.",
         purchase_replayed: "Already confirmed. Nothing new was charged.",
         sip_created: "SIP created.",
+        sip_cancelled: "SIP cancelled.",
         cancelled_pending: "Cancelled. Nothing was charged.",
       };
       closeCard(done[response.action] || "This card is closed.");
@@ -174,6 +184,48 @@ export function startChat({ userId, onReply, onProblem }) {
       if (submit(button.dataset.prompt)) input.focus();
     });
   });
+
+  let before = null;
+  const older = document.getElementById("older");
+  async function restore() {
+    if (busy) return;
+    const initial = before === null;
+    older.disabled = true;
+    if (initial) setBusy(true);
+    try {
+      const page = await getChat(userId, before);
+      const group = document.createDocumentFragment();
+      // Only the newest matching proposal can be answered after reload.
+      let active = null;
+      if (initial && page.pending_ref) {
+        active = page.turns.slice().reverse().find(({response: r}) =>
+          CARD_ACTIONS.includes(r.action) &&
+          (r.data.quote_id || r.data.proposal_id) === page.pending_ref);
+      }
+      for (const turn of page.turns) {
+        const reply = turn.response;
+        const bot = element("div", "message bot");
+        bot.append(element("p", "", reply.reply));
+        if (turn === active) bot.append(makeCard(reply));
+        group.append(element("div", "message user", turn.message), bot);
+      }
+      if (page.turns.length) empty.hidden = true;
+      const height = list.scrollHeight;
+      list.prepend(group);
+      list.scrollTop = initial ? list.scrollHeight : list.scrollHeight - height;
+      before = page.before;
+      older.hidden = !before;
+    } catch {
+      if (initial) add(element("p", "muted", "History unavailable. Reload to try again."));
+      else older.textContent = "Retry earlier messages";
+    } finally {
+      older.disabled = false;
+      if (initial) setBusy(false);
+    }
+  }
+  older.addEventListener("click", restore);
+  enableVoice(input, () => busy);
+  restore();
 
   // The Buy panel shares the one open quote, so it can settle or replace a card.
   return {
