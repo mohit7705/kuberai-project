@@ -10,10 +10,12 @@ from tests.test_chat import count, ledger, plans, say
 STATIC = main.STATIC_DIR
 ASSETS = [
     ("css/styles.css", "text/css"),
+    ("css/theme.css", "text/css"),
     ("js/api.js", "javascript"),
     ("js/landing.js", "javascript"),
     ("js/chat.js", "javascript"),
     ("js/dashboard.js", "javascript"),
+    ("js/tabs.js", "javascript"),
     ("js/ui.js", "javascript"),
     ("js/buy.js", "javascript"),
     ("js/sip.js", "javascript"),
