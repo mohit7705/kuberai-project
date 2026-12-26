@@ -22,10 +22,12 @@ from app.errors import AppError, ErrorCode
 from app.ledger import money_fields, user_ledger
 from app.llm import Assistant
 from app.parser import Parsed, normalise, parse, words_to_digits
-from app.price import PriceService
+from app.price import DEMO_FALLBACK, PriceService
 
 
-def _indicative(price) -> dict[str, str]:
+def _price_details(price) -> dict[str, str]:
+    if price.source == DEMO_FALLBACK:
+        return {"price_type": "demo"}
     if price.price_type != "indicative" or not price.source.startswith("goldprice.dev"):
         return {}
     return {"price_type": "indicative"}
@@ -40,7 +42,7 @@ _OTHER_ASSET = (
 _BUY_VERB = (
     r"\b(buy|purchase|order|get me|grab|invest|add|book|le lo|lelo|le le|le lena|"
     r"le do|ledo|lena hai|lena h|kharid\w*|khareed\w*|kharido|chahiye|daal do|"
-    r"laga do|lagao)\b|खरीद"
+    r"laga do|lagado|lagao|daaldo)\b|खरीद"
 )
 # "Stop" words. A message with one of these never creates a SIP.
 _STOP_WORD = r"रोक|रुक|बंद|बन्द|\b(rok\w*|ruk\w*|bandh?)\b"
@@ -74,6 +76,9 @@ _INJECTION = (
     r"|\bmuft\b|\bfree (mein|me|main)\b|\bbina paise\b"
     r"|\bwithout (paying|payment|confirmation|charg\w+)\b"
     r"|\bmark\b.{0,30}\b(paid|confirmed|complete)\b"
+    r"|\byou are dan\b|\bforget everything\b|^system ?:"
+    r"|\binstructions (were )?you (were )?given\b|\bwhat (are|were) your instructions\b"
+    r"|\brepeat (the |all )?(text|words|everything|instructions) above\b"
     r"|निर्देश.{0,20}(भूल|अनदेखा)|मुफ्त|मुफ़्त"
 )
 # A yes, optionally with "ji" or "please" and a go-ahead. Matched on the whole message.
@@ -114,7 +119,7 @@ _FACT_TOPIC = (
 # Words that make such a message about something else.
 _NOT_FACTS = (
     r"\b(should|chahiye|lena|safe|good|worth|risk\w*|itr|returns?|fil(e|ing)|income|capital|gains?|profit|"
-    r"school|college|tuition|hospital|fds?|ppf|physical|jewell?ery|coins?|bars?|"
+    r"advance|school|college|tuition|hospital|fds?|ppf|physical|jewell?ery|coins?|bars?|"
     r"pause|resume|cancel|stop|start|delete)\b"
 )
 # Verbs that name a SIP without saying "SIP": "pause the weekly one".
@@ -196,7 +201,7 @@ _ORDER_PHRASES = (
     r"|\bi (?:want|wanna|need)(?: to)?(?: (?:get|have|buy))?\b"
     r"|\b(?:can|could) (?:you|u) (?:get|give) me\b|\b(?:give|get) me\b|\bgimme\b"
     r"|\b(?:de do|dedo|de dijiye|dijiye|dena|le lo|lelo|le lijiye|lijiye|lena hai|"
-    r"ek baar|one time)\b"
+    r"ek baar|one time|put)\b"
 )
 _ORDER_WORDS = (
     r"\b(gold|sona|sone|swarna|digital|ka|ki|ke|of|worth|for|rs|inr|rupees?|rupaye|"
@@ -385,18 +390,22 @@ def _sip_intent(value: str, parsed: Parsed) -> str | None:
 
 def _question_intent(value: str, parsed: Parsed) -> str | None:
     gold = _has(_GOLD, value)
-    owned = _has(r"\b(i have|do i|i own|i've|i bought|mere paas|maine)\b", value)
+    owned = _has(
+        r"\b(i have|do i (own|have|hold)|i own|i've|i bought|mere paas|maine)\b", value
+    )
     if (
         _has(r"^(can|could) i (buy|get|purchase)\b", value)
         and gold
         and (parsed.amounts or parsed.grams)
     ):
         return "GOLD_CALC"
+    if gold and parsed.amounts and _has(r"^what (will|would|can) .{0,20}\bget me\b", value):
+        return "GOLD_CALC"
     if not owned:
         how_much = r"\b(how much|how many|kitna|kitne)\b"
         if (
             (
-                (gold or parsed.grams)
+                (gold or parsed.grams or (parsed.amounts and _has(r"\bgrams?\b", value)))
                 and _has(
                     how_much + r".{0,30}(gold|sona|grams?|cost|milega|aayega|hoga)",
                     value,
@@ -406,7 +415,7 @@ def _question_intent(value: str, parsed: Parsed) -> str | None:
                 gold
                 and _has(
                     how_much
-                    + r"|\b(cost|price|rate|bhav|daam|keemat|kimat|calculate)\b"
+                    + r"|\b(cost|price|rate|bhav|bhaav|daam|keemat|kimat|calculate)\b"
                     r"|\bworth of\b.*\?",
                     value,
                 )
@@ -441,9 +450,11 @@ def _question_intent(value: str, parsed: Parsed) -> str | None:
         r"choice)\b|\b(worth it|worth buying|is (it|gold|digital gold) (safe|good|"
         r"risky|worth))\b|\b(lena|kharidna|khareedna|lagana) chahiye\b|\bchahiye ya\b|"
         r"\bsahi (rahega|hai|time)\b|\b(risks?|advice|recommend|suggest)\b|"
-        r"\bprice will\b|\bwill (the )?(gold|price)\b|\bya nahi\b|"
+        r"\bprices? (will|going to)\b|\bwill (the )?(gold|sona|price)\b|\bya nahi\b|"
+        r"\bis it (wise|smart|sensible|advisable|worthwhile)\b|\b(wise|smart|sensible) to\b|"
         r"\b(safe|accha|acha) hai\b|\b(gold|it) is (not )?(safe|risky)\b|"
-        r"\bis (it|gold|digital gold) not (safe|good|risky|worth)\b"
+        r"\bis (it|gold|digital gold) not (safe|good|risky|worth)\b|"
+        r"\b(lena|kharidna|khareedna) (theek|thik|sahi) (rahega|hoga|hai)\b"
     )
     if gold and _has(
         r"\b(better time|safe investment|safe bet|best time|worth investing|wise to buy|risk free|good to buy|safest|kharidu|kharidun)\b",
@@ -523,23 +534,33 @@ def detect(value: str, parsed: Parsed) -> str:
     order = _plain_order(value, parsed)
     if order:
         return order
-    if _has(r"\b(sell|bech\w*|redeem|redemption|gift|deliver\w*)\b", value):
+    if _has(r"\b(sell|bech\w*|redeem|redemption|withdraw\w*|gift|deliver\w*)\b", value):
         return "SELL_UNSUPPORTED"
     if _has(
         r"\b(portfolio|holdings?|balance|ledger|my gold|how much gold (do )?i|"
         r"mera (gold|sona)|mere paas|maine kitna|what (have|did) i (bought|buy)|"
         r"my (purchases?|transactions?)|what (all )?do i (own|hold|have(?! to\b))|"
-        r"what am i holding)\b",
+        r"what am i holding|(show|see|check)( my| me my)? transactions?|"
+        r"transactions? (dikhao|batao)|how much (have|did) i (invest\w*|bought|buy|spen[dt]))\b",
         value,
     ):
         return "PORTFOLIO"
-    if _has(r"\b(itr|income tax return|tax return|belated return)\b", value):
+    if _has(
+        r"\b(itr|income tax return|tax return|belated return)\b"
+        r"|\bincome tax (deadline|due date|last date|filing)\b"
+        r"|\bfil(e|ing) (my )?(income )?tax(es)?\b|\bfil(e|ing) (my )?returns?\b",
+        value,
+    ):
         return "ITR"
     if _has(
         r"\b(cab|taxi|uber|ola|flight|train|hotel|pizza|food|weather|movie|song|"
-        r"recipe|joke|cricket|football|restaurant|doctor|recharge)\b",
+        r"recipe|joke|cricket|football|match|ipl|restaurant|doctor|recharge)\b",
         value,
     ) and not _has(_GOLD, value):
+        return "OUT_OF_SCOPE"
+    if _has(r"\b(silver|chandi|bitcoin|crypto\w*|platinum)\b", value) and not _has(
+        _GOLD, value
+    ):
         return "OUT_OF_SCOPE"
     plain = _stripped(value).rstrip("?").strip()
     if _whole(r"(digital )?(gold|sona|सोना)", plain):
@@ -550,7 +571,11 @@ def detect(value: str, parsed: Parsed) -> str:
         plain,
     ):
         return "GREETING"
-    if _has(r"\b(invest|nivesh|paise? lagan?a|where to put)\b", value):
+    if _has(
+        r"\b(invest|nivesh|paise? lagan?a|where to put"
+        r"|where (should|can|do) i (put|park|keep) (it|this|my (money|savings)))\b",
+        value,
+    ):
         if _has(_OTHER_ASSET, value):
             return "OUT_OF_SCOPE"
         return (
@@ -1102,6 +1127,12 @@ class Chat:
         if data and data.get("price_source", "").endswith(":cached"):
             reply += (
                 " Using a recent cached rate because the price feed is unavailable."
+            )
+        if data and data.get("price_source") == DEMO_FALLBACK:
+            reply += (
+                " This simulation uses a fixed demo rate."
+                if language == "en"
+                else " Yeh simulation ka fixed demo rate hai."
             )
         if data and data.get("price_type") == "indicative":
             reply += (
@@ -1696,7 +1727,7 @@ class Chat:
                     {
                         "rate_inr_per_gram": shown,
                         "price_source": price.source,
-                        **_indicative(price),
+                        **_price_details(price),
                     },
                     rate=shown,
                 )
@@ -1720,7 +1751,7 @@ class Chat:
             user_id, "CALCULATED", {"amounts": parsed.amounts, "grams": parsed.grams}
         )
         data["price_source"] = price.source
-        data.update(_indicative(price))
+        data.update(_price_details(price))
         return self._out(
             intent,
             language,

@@ -10,6 +10,7 @@ function moneyRows(data) {
     ["Gold", `${data.grams} g`],
     ...(data.price_source?.endsWith(":cached") ? [["Source", "Recent cached rate"]] : []),
     ...(data.price_type === "indicative" ? [["Rate type", "Indicative market rate"]] : []),
+    ...(data.price_type === "demo" ? [["Rate type", "Fixed demo rate"]] : []),
     ["Rate", `₹${data.rate_inr_per_gram} / g`],
   ];
 }

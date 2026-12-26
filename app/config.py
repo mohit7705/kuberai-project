@@ -30,7 +30,7 @@ _LARGEST_SECONDS = 86400
 
 PROVIDERS = ("gemini", "openrouter", "meta")
 GOLD_PROVIDERS = ("goldprice.dev",)
-_GOLD_ENDPOINT = "https://api.goldprice.dev/v1/carat"
+_GOLD_ENDPOINT = "https://api.goldprice.dev/v1/spot/XAU-INR-SPOT"
 
 _YAML_KEYS = {
     "APP_ENV": ("settings", "application.environment"),
@@ -260,8 +260,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         problems.append(
             "GOLD_PRICE_ENDPOINT must be an https URL without credentials or a query"
         )
-    elif target.hostname != "api.goldprice.dev" or target.path != "/v1/carat":
-        problems.append("GOLD_PRICE_ENDPOINT must use https://api.goldprice.dev/v1/carat")
+    elif target.hostname != "api.goldprice.dev" or target.path not in (
+        "/v1/carat",
+        "/v1/spot/XAU-INR-SPOT",
+    ):
+        problems.append(
+            "GOLD_PRICE_ENDPOINT must use the INR carat endpoint or "
+            "the XAU-INR spot endpoint"
+        )
     if price_source == "http":
         try:
             parts = urlsplit(price_url)

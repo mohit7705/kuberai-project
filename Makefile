@@ -1,6 +1,12 @@
-.PHONY: run test verify test-local verify-local
+.PHONY: demo run test verify test-local verify-local
 
 PYTHON ?= python3
+
+# One command without Docker: make the environment, install, serve the demo rate.
+demo:
+	$(PYTHON) -m venv .venv
+	.venv/bin/pip install -q -r requirements.txt
+	PRICE_SOURCE=static .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 
 run:
 	$(PYTHON) -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log

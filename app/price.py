@@ -2,6 +2,8 @@
 
 import json
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -16,13 +18,15 @@ from app.live_price import GoldPriceDevSource, PriceError, Reading
 from app.money import parse_rupees
 
 HTTP_TIMEOUT_SECONDS = 2
+_UI_WAIT_SECONDS = 3
+DEMO_FALLBACK = "static:fallback"
 _LARGEST_RATE = Decimal("1000000000")
 
 
 class PriceSource(Protocol):
     name: str
 
-    def fetch(self) -> Decimal:
+    def fetch(self) -> Decimal | Reading:
         """Return the pre-GST rupee price of one gram, or raise."""
 
 
@@ -83,6 +87,8 @@ class PriceService:
         refresh_seconds: int = 60,
         clock_skew_seconds: int = 60,
         anomaly_percent: int = 10,
+        *,
+        demo_rate: Decimal | None = None,
     ) -> None:
         self.source = source
         self.max_age_seconds = max_age_seconds
@@ -97,6 +103,34 @@ class PriceService:
         self._failures = 0
         self._lock = threading.Lock()
         self._refresh_lock = threading.Lock()
+        self._demo_rate = demo_rate
+        self._worker = ThreadPoolExecutor(max_workers=1) if demo_rate is not None else None
+        self._pending: Future[Price] | None = None
+
+    def close(self) -> None:
+        if self._worker is not None:
+            self._worker.shutdown(wait=False, cancel_futures=True)
+
+    def _interactive_refresh(self) -> Price:
+        if self._worker is None or self.failure:
+            return self._refresh()
+        with self._lock:
+            if self._pending is None or self._pending.done():
+                self._pending = self._worker.submit(copy_context().run, self._refresh)
+            pending = self._pending
+        try:
+            return pending.result(timeout=_UI_WAIT_SECONDS)
+        except TimeoutError:
+            raise PriceError("timeout") from None
+
+    def _demo_fallback(self) -> Price:
+        if self._demo_rate is None or self.failure:
+            raise AppError(
+                ErrorCode.PRICE_UNAVAILABLE,
+                "The gold price is unavailable. Nothing was charged; please try again.",
+            )
+        obs.event("price_demo_fallback", "warning", source=DEMO_FALLBACK)
+        return Price(self._demo_rate, DEMO_FALLBACK, clock.now(), cached=False)
 
     @property
     def live(self) -> bool:
@@ -110,23 +144,37 @@ class PriceService:
             if recent is not None:
                 return recent
         try:
-            return self._refresh()
+            return self._interactive_refresh()
         except Exception as error:
             self._rejected(error)
-            return self._cached()
+            return self._cached(allow_demo=isinstance(error, PriceError))
 
-    def for_transaction(self, payment: str = "SIMULATED") -> Price:
+    def for_transaction(
+        self, payment: str = "SIMULATED", *, allow_demo: bool = False
+    ) -> Price:
+        allow_demo = allow_demo and payment == "SIMULATED" and self._demo_rate is not None
         if not self.live:
             price = self._demo_current()
         else:
             try:
-                price = self._refresh()
+                price = self._interactive_refresh() if allow_demo else self._refresh()
             except Exception as error:
                 self._rejected(error)
-                raise AppError(
-                    ErrorCode.PRICE_UNAVAILABLE,
-                    "The gold price is unavailable. Nothing was charged; please try again.",
-                ) from None
+                # A rate limit is the provider asking us to slow down, not an
+                # outage: a price fetched within the refresh window still holds.
+                recent = (
+                    self._recent()
+                    if getattr(error, "category", None) == "rate_limited"
+                    else None
+                )
+                if recent is None and allow_demo and isinstance(error, PriceError):
+                    return self._demo_fallback()
+                if recent is None:
+                    raise AppError(
+                        ErrorCode.PRICE_UNAVAILABLE,
+                        "The gold price is unavailable. Nothing was charged; please try again.",
+                    ) from None
+                price = recent
         if payment != "SIMULATED" and price.price_type != "customer_buy":
             raise AppError(
                 ErrorCode.PRICE_UNAVAILABLE,
@@ -266,7 +314,7 @@ class PriceService:
         self._store(price)
         return price
 
-    def _cached(self) -> Price:
+    def _cached(self, *, allow_demo: bool = False) -> Price:
         with self._lock:
             last = self._last_good
         if last is not None:
@@ -279,6 +327,8 @@ class PriceService:
                     fetched_at=last.fetched_at.isoformat(),
                 )
                 return replace(last, source=f"{last.source}:cached", cached=True)
+        if allow_demo and self._demo_rate is not None and not self.failure:
+            return self._demo_fallback()
         obs.event(
             "price_unavailable", "warning", error_code=ErrorCode.PRICE_UNAVAILABLE
         )
@@ -309,4 +359,9 @@ def build_price_service(settings: Settings) -> PriceService:
         settings.price_refresh_seconds,
         settings.price_clock_skew_seconds,
         settings.price_anomaly_percent,
+        demo_rate=(
+            settings.gold_rate_inr
+            if settings.price_source == "live" and settings.app_env == "development"
+            else None
+        ),
     )

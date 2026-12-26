@@ -9,7 +9,7 @@
 
 ## Task 2 verification
 
-- Review the working tree and include the new education module and regression tests. Keep the database, logs and keys local. Run `python -m pytest -q`, `make verify-local` and `python scripts/check_model.py`. Keep the provider result private.
+- Review the working tree and include the new regression tests and screenshots. Keep the database, logs and keys local. Run `python -m pytest -q`, `make verify-local` and `python scripts/check_model.py`. Keep the provider result private.
 - On a Docker host run `docker compose config --quiet`, `docker compose up --build --wait`, `docker compose ps`, `curl -fsS http://127.0.0.1:8000/health`, `make test` and `make verify`. Inspect logs privately and run `docker compose down` without removing volumes.
 - After committing the reviewed changes, run `make submission` for a clean source ZIP from HEAD. Push the intended branch and match the passing Actions run to `git rev-parse HEAD`.
 - Run `make browser-check` and `make walkthrough` with ffprobe installed. Watch the entire recording at normal size. Check boot, question, purchase, SIP creation, three instalments, the same user's trace and passing tests. Check for secrets and verify the duration is at most 300 seconds.

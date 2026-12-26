@@ -11,4 +11,4 @@ llm:
 
 gold_pricing:
   provider: goldprice.dev
-  endpoint: https://api.goldprice.dev/v1/carat
+  endpoint: https://api.goldprice.dev/v1/spot/XAU-INR-SPOT

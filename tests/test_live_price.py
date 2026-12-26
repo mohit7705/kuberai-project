@@ -11,6 +11,7 @@ from tests.conftest import START
 
 KEY = "optional-test-key"
 ENDPOINT = "https://api.goldprice.dev/v1/carat"
+SPOT_ENDPOINT = "https://api.goldprice.dev/v1/spot/XAU-INR-SPOT"
 
 
 def body(at=START, **changes):
@@ -25,7 +26,7 @@ def body(at=START, **changes):
     }
 
 
-def source(*replies, retries=2, api_key=""):
+def source(*replies, retries=2, api_key="", endpoint=ENDPOINT):
     queue, calls = list(replies), []
 
     def handler(request):
@@ -38,7 +39,7 @@ def source(*replies, retries=2, api_key=""):
         return httpx.Response(200, json=reply)
 
     made = GoldPriceDevSource(
-        ENDPOINT,
+        endpoint,
         api_key,
         max_retries=retries,
         backoff_ms=0,
@@ -70,6 +71,15 @@ def test_optional_key_uses_bearer_auth():
     assert calls[0].headers["authorization"] == f"Bearer {KEY}"
 
 
+def test_invalid_optional_key_falls_back_to_public_keyless_endpoint():
+    made, calls = source(httpx.Response(401), body(), api_key=KEY)
+    reading = made.fetch()
+    assert reading.rate_per_gram == Decimal("15000.00")
+    assert len(calls) == 2
+    assert calls[0].headers["authorization"] == f"Bearer {KEY}"
+    assert "authorization" not in calls[1].headers
+
+
 @pytest.mark.parametrize(
     "reply, expected",
     [
@@ -83,7 +93,7 @@ def test_optional_key_uses_bearer_auth():
         (body(delayed_minutes="15"), "invalid_delay"),
         (body(delayed_minutes=61), "invalid_delay"),
         ({"error": "unavailable"}, "wrong_currency"),
-        (httpx.Response(401), "provider_4xx"),
+        (httpx.Response(401), "provider_unauthorized"),
         (httpx.Response(200, text="x"), "invalid_content_type"),
     ],
 )
@@ -126,7 +136,7 @@ def test_transaction_never_uses_cache(time):
     assert len(calls) == 1
     with pytest.raises(Exception):
         service.for_transaction()
-    assert service.status()["last_error_category"] == "provider_4xx"
+    assert service.status()["last_error_category"] == "provider_unauthorized"
 
 
 def test_real_payment_refuses_an_indicative_rate(time):
@@ -140,6 +150,7 @@ def test_production_settings_do_not_require_a_price_api_key():
     assert settings.price_source == "live"
     assert settings.gold_price_provider == "goldprice.dev"
     assert settings.gold_price_api_key == ""
+    assert settings.gold_price_endpoint == "https://api.goldprice.dev/v1/spot/XAU-INR-SPOT"
 
 
 @pytest.mark.parametrize(

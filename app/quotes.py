@@ -24,7 +24,9 @@ def _quote_view(row: sqlite3.Row) -> dict:
         **money_fields(row),
         "gst_percent": "3",
         "price_source": row["price_source"],
-        **({"price_type": "indicative"} if row["price_source"].startswith("goldprice.dev") else {}),
+        "price_type": (
+            "demo" if row["price_source"].split(":")[0] == "static" else "indicative"
+        ),
         "created_at": row["created_at"],
         "expires_at": row["expires_at"],
         "payment": PAYMENT,
@@ -123,7 +125,7 @@ def _create_once(
         return "quote_reused", _quote_view(existing)
 
     # Fetch outside a transaction, so a slow source holds no write lock.
-    price = prices.for_transaction(PAYMENT)
+    price = prices.for_transaction(PAYMENT, allow_demo=True)
     result = build(value, price.rate, *limits)
 
     with transaction(conn):

@@ -47,6 +47,14 @@ Each entry: wrong version, fixed version, why.
 - Why: the AI assumed no quote could arrive during an outage, but an open quote is reused.
   Found by a browser check.
 
+## 9. A rounding change that no test noticed (tests)
+- Wrong: the weight-purchase test used 10 g at ₹15,000, where rounding up and half up give
+  the same total. Changing `rounding=ROUND_UP` to `ROUND_HALF_UP` on the GST step left all
+  912 tests passing.
+- Fixed: `tests/test_verification.py` uses 1 g at ₹15,000.01, which gives 15450.0103: up is
+  ₹15450.02, half up is ₹15450.01.
+- Why: the example had no third decimal, so it could not tell the two rules apart.
+
 ## Follow-up review
 
 The first half-lakh fix only protected a direct buy. A later conversation test reproduced a ₹1,00,000 quote after the asset menu. The fix now drops ambiguous candidates before saving the conversation. The same test covers foreign currency and SIP follow-ups.

@@ -36,6 +36,8 @@ A missed Monday cannot be bought at Monday’s price on Wednesday. The scheduler
 
 An emergency hardcoded rate on the HTTP path would make the app appear healthy while inventing a price. Instead, a five-minute last-good price can be used with a visible cached label. After that, requests for new prices fail. Existing quotes settle from stored terms. The cache is in memory, so a cold restart during an outage is deliberately conservative.
 
+A live purchase does not use that five-minute allowance: it needs a fresh fetch. The one exception is a rate-limit reply, where a price fetched in the last 60 seconds is reused, because the free plan allows only 10 requests a minute. Docker Compose starts on the demo rate so that a reviewer's run does not depend on a third party. The cost is that live pricing is opt-in there.
+
 ## 9. SQLite and FastAPI for one local deployment
 
 FastAPI validates the strict money strings and exposes the request schema. SQLite keeps plans, receipts, pending chat state and retries in one file. PostgreSQL would be the first alternative for multiple hosts. For this workload, short write transactions and unique constraints make it easy to test two racing confirmations against the same file. Price fetches stay outside write transactions.

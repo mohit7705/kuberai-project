@@ -7,6 +7,7 @@ Free/keyless responses are delayed by 15 minutes and are indicative only.
 import json
 import logging
 import time
+from urllib.parse import urlsplit
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -51,12 +52,25 @@ def _decimal_price(value: object) -> Decimal:
 
 
 def normalise(body: object) -> Reading:
+    """Normalize either /v1/carat or /v1/spot/XAU-INR-SPOT?include=karat.
+
+    The spot response exposes `is_stale` and `computed_at`; prefer that
+    explicit freshness signal over inferring freshness from an opaque timestamp.
+    """
     if not isinstance(body, dict):
         raise PriceError("invalid_response")
-    if body.get("currency") != "INR":
+    spot_response = "quote_currency" in body or "computed_at" in body
+    currency = body.get("quote_currency") if spot_response else body.get("currency")
+    if currency != "INR":
         raise PriceError("wrong_currency")
+    if spot_response:
+        stale_flag = body.get("is_stale")
+        if not isinstance(stale_flag, bool):
+            raise PriceError("invalid_staleness")
+        if stale_flag:
+            raise PriceError("stale_price")
     try:
-        stamp_raw = body["timestamp"]
+        stamp_raw = body["computed_at" if spot_response else "timestamp"]
         stamp = datetime.fromisoformat(stamp_raw.replace("Z", "+00:00"))
     except (KeyError, AttributeError, TypeError, ValueError):
         raise PriceError("invalid_timestamp") from None
@@ -84,7 +98,7 @@ class GoldPriceDevSource:
 
     def __init__(
         self,
-        endpoint: str = "https://api.goldprice.dev/v1/carat",
+        endpoint: str = "https://api.goldprice.dev/v1/spot/XAU-INR-SPOT",
         api_key: str = "",
         timeout_seconds: int = 10,
         max_retries: int = 2,
@@ -100,26 +114,41 @@ class GoldPriceDevSource:
         self._transport = transport
 
     def fetch(self) -> Reading:
+        # The /v1/carat endpoint is public. A configured key may be stale
+        # (for example, a key from the previous provider); retry once without
+        # credentials on 401 before declaring the live price unavailable.
+        try:
+            return self._fetch_with_retries(use_api_key=bool(self._api_key))
+        except PriceError as error:
+            if error.category != "provider_unauthorized" or not self._api_key:
+                raise
+            return self._fetch_with_retries(use_api_key=False)
+
+    def _fetch_with_retries(self, use_api_key: bool) -> Reading:
         attempt = 0
         while True:
             try:
-                return self._once()
+                return self._once(use_api_key=use_api_key)
             except PriceError as error:
                 if not error.retry or attempt >= self._retries:
                     raise
                 time.sleep(max(error.wait, self._backoff_ms * 2**attempt / 1000))
                 attempt += 1
 
-    def _once(self) -> Reading:
+    def _once(self, use_api_key: bool = True) -> Reading:
         headers = {"Accept": "application/json"}
-        if self._api_key:
+        if self._api_key and use_api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
         try:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
                 with client.stream(
                     "GET",
                     self._endpoint,
-                    params={"currency": "INR"},
+                    params=(
+                        {"include": "karat"}
+                        if urlsplit(self._endpoint).path == "/v1/spot/XAU-INR-SPOT"
+                        else {"currency": "INR"}
+                    ),
                     headers=headers,
                 ) as response:
                     self._check(response)
@@ -151,7 +180,9 @@ class GoldPriceDevSource:
             )
         if status >= 500:
             raise PriceError("provider_5xx", retry=True)
+        if status == 401:
+            raise PriceError("provider_unauthorized")
         if status != 200:
-            raise PriceError("provider_4xx")
+            raise PriceError(f"provider_http_{status}")
         if "json" not in response.headers.get("content-type", ""):
             raise PriceError("invalid_content_type")

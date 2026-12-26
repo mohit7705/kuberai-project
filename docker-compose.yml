@@ -11,7 +11,9 @@ services:
       SIP_POLL_SECONDS: ${SIP_POLL_SECONDS:-}
       ITR_AY: ${ITR_AY:-}
       ITR_BELATED_DEADLINE: ${ITR_BELATED_DEADLINE:-}
-      PRICE_SOURCE: ${PRICE_SOURCE:-}
+      # The demo rate by default, so one command always works. PRICE_SOURCE=live
+      # uses GoldPrice.dev.
+      PRICE_SOURCE: ${PRICE_SOURCE:-static}
       PRICE_URL: ${PRICE_URL:-}
       PRICE_FAILURE: ${PRICE_FAILURE:-}
       PRICE_MAX_AGE_SECONDS: ${PRICE_MAX_AGE_SECONDS:-}

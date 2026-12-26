@@ -1,318 +1,322 @@
 # Kuber.AI Digital Gold
 
-A digital gold backend with a web app: price, quote and confirm, ledger, SIP, and chat in
-English and Hinglish. It runs with no API keys.
+```text
+ ██╗  ██╗██╗   ██╗██████╗ ███████╗██████╗        █████╗ ██╗
+ ██║ ██╔╝██║   ██║██╔══██╗██╔════╝██╔══██╗      ██╔══██╗██║
+ █████╔╝ ██║   ██║██████╔╝█████╗  ██████╔╝      ███████║██║
+ ██╔═██╗ ██║   ██║██╔══██╗██╔══╝  ██╔══██╗      ██╔══██║██║
+ ██║  ██╗╚██████╔╝██████╔╝███████╗██║  ██║  ██╗ ██║  ██║██║
+ ╚═╝  ╚═╝ ╚═════╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝  ╚═╝ ╚═╝  ╚═╝╚═╝
 
-**Payment is simulated.** Confirmed quotes and SIP instalments are recorded in the ledger.
-No real money moves and no real gold is bought.
+ ask ─▶ quote ─▶ confirm ─▶ ledger        sip ─▶ confirm ─▶ instalments ─▶ ledger
+```
 
-Use synthetic data only. This local demo trusts the user ID. The API listens on localhost
-by default through Compose. [Decisions](docs/DECISIONS.md) · [AI use](docs/AI_DISCLOSURE.md) ·
-[Limitations](docs/UNFINISHED.md)
+Chat about gold in English or Hinglish, buy it once or on a schedule, and trace every step
+from the log. Python, FastAPI and SQLite. **Runs with no API keys.**
+
+> [!IMPORTANT]
+> Payment is **simulated**. No real money moves and no real gold is bought. There is no login,
+> so use made-up user IDs and keep it on your own machine.
+
+[Quick start](#quick-start) · [Try it](#try-it-from-a-terminal) · [Behaviour](#how-messages-are-handled) ·
+[API](#api) · [Money rules](#money-rules) · [Failures](#failure-behaviour) ·
+[Decisions](docs/DECISIONS.md) · [AI use](docs/AI_DISCLOSURE.md) · [Open items](docs/UNFINISHED.md)
+
+---
 
 ## Quick start
 
-From the repository root with Docker Compose v2, run
-
-```
+```bash
+git clone https://github.com/mohit7705/kuberai-project.git
+cd kuberai-project
 docker compose up --build
 ```
 
-Open http://127.0.0.1:8000. Enter a fresh user ID such as `demo`. No keys or `.env` file are needed. The database and the log are
-kept in the `data` and `logs` volumes, so they survive `docker compose down`
-(`docker compose down -v` deletes them).
+Open **http://127.0.0.1:8000** and enter any user ID, for example `demo`.
 
-```
-make test      # the test suite, inside Docker
-make verify    # the whole flow end to end, inside Docker
+No `.env` file is needed. Docker Compose uses a fixed demo rate of **₹15,000 per gram**, so
+every figure in this README is reproducible.
+
+<details>
+<summary><b>Without Docker</b> (Python 3.12 or later, SQLite 3.37 or later)</summary>
+
+One command on macOS or Linux:
+
+```bash
+make demo
 ```
 
-For local Python 3.12 with SQLite 3.37 or later, run
+Or step by step:
 
-```
-python3 -m venv .venv && . .venv/bin/activate
+```bash
+python3 -m venv .venv
+. .venv/bin/activate              # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-make test-local
-make verify-local
-make run
+PRICE_SOURCE=static python -m uvicorn app.main:app --port 8000 --no-access-log
+# Windows PowerShell: $env:PRICE_SOURCE="static"; python -m uvicorn app.main:app --port 8000
 ```
 
-`make verify` asks a question, quotes, confirms, replays the confirm, creates a monthly SIP
-on day 31, charges its next three due dates, pauses it, checks cancellation and reconciles the ledger against the
-log. It starts its own server on a temporary database, because run-due charges every user.
-Your data is not touched. It exits non-zero on any mismatch.
+</details>
 
-## A first run
+### Check it
 
-1. Ask “Is gold a good investment right now?” Then send “₹10”. The estimate includes ₹0.29 GST. An estimate cannot be confirmed.
-2. Send “buy it”. Check the rate, amount and 0.0006 g at the default price. Press Confirm. History now shows ₹10.00.
-3. Send “SIP of Rs 100 daily” and confirm the review. Open SIP and run today's date and the next two dates in sequence. Running the last date again leaves the same four transactions, ₹310.00 and 0.0198 g.
-4. Send “Pause my SIP”. Run `docker compose exec api python scripts/trace_user.py demo` in a second terminal. Substitute your chosen ID.
-
-The scheduler checks today's dues at boot and every 60 seconds in IST. The same-day
-run is safe if the scheduler has already processed it. For manual demonstrations only,
-start with `SIP_POLL_SECONDS=0 docker compose up --build`. Future dates advance real
-demo state for every active plan. Do not use this switch on shared financial data.
-
-## UI guide
-
-- `/` shows the gold rate and asks for a user ID (letters, numbers, `_` or `-`, up to 64).
-  This is not a login.
-- `/dashboard` has four sections:
-  - **Chat** accepts typing or editable speech drafts in supported browsers. Verify the text before sending. The latest turns and a valid waiting review survive a reload.
-  - **Buy:** quote by rupees or grams, read the breakup and countdown, then confirm. The
-    panel and the chat share one open quote per user.
-  - **SIP:** create with a review step, list, pause, resume, and cancel with a confirm step.
-  - **History:** totals, transactions and SIP instalments.
-- **Demo tools** runs due SIPs for a chosen date. **It affects all users.** Other users'
-  results are shown as "Another user".
-- **Switch user** returns to the start page.
-
-The pages are plain HTML, CSS and JavaScript in `app/static/`, with no build step or CDN.
-Light and dark mode follow your device.
-
-## Model providers (optional)
-
-The model only labels unclear messages and words educational answers. It never decides an
-amount or records a purchase. Prompts are in `app/prompts/`.
-
-**When a key is set, chat text is sent to the chosen model provider.** Do not type private
-information into the chat.
-
-Copy `.env.example` to `.env` and set a key for each provider you want. Models and other defaults are in `config/*.yaml`; environment variables still override them (deprecated, except `DATABASE_PATH` and `LOG_PATH`).
-Both local Python and Compose load the root `.env` automatically. Exported shell variables take precedence. Restart from a fresh shell after changing the provider. For Docker, rerun `docker compose up --build`.
-
-| `LLM_PROVIDER` | Key | Model |
+| Command | What it does | Needs |
 | --- | --- | --- |
-| `gemini` | `GEMINI_API_KEY` | `GEMINI_MODEL` |
-| `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_MODEL` |
-| `meta` | `META_API_KEY` | `META_MODEL` |
+| `make test` | The test suite | Docker |
+| `make verify` | Question, purchase, SIP, three instalments, pause, cancel, trace and reconcile | Docker |
+| `make test-local` | The test suite | virtual environment |
+| `make verify-local` | The same end-to-end flow | virtual environment |
 
-Request shapes and failure handling are tested with fake transports. Run `python scripts/check_model.py` locally or `docker compose exec api python scripts/check_model.py` to send one public question through the chat endpoint using temporary storage. A pass requires validated wording from the selected provider. Keep the dated provider and model result in private notes.
+`verify` starts its own server on a temporary database, so your data is not touched. It exits
+non-zero on any mismatch.
 
-- `LLM_PROVIDER` is tried first, then `LLM_FALLBACKS` in order.
-- `LLM_PROVIDER=none` turns the model off, fallbacks included.
-- A provider without both a key and a model is skipped.
-- Each provider gets 4 s, and the whole chain `LLM_TOTAL_TIMEOUT_SECONDS`.
+---
 
-To try a key: start the app, open `/health` and check `llm_provider`, ask
-"Should I buy gold now?", then look in the log for `llm_reply` (it worked) or
-`llm_fallback` (its `error_code` says why not).
+## Screens
 
-## Settings
+| Start | Dashboard |
+| --- | --- |
+| ![Landing page](docs/images/landing.png) | ![Dashboard with chat and buy panel](docs/images/dashboard.png) |
 
-A bad value stops startup. An unset or empty variable takes its default.
+The dashboard has **Chat**, **Buy**, **SIP** and **History**. Speech input fills the message
+box in supported browsers, and you review it before sending. **Demo tools** runs due SIPs for a
+chosen date and **affects every user**.
 
-Precedence: environment (then `.env`), `config/*.yaml`, built-in default.
-Secrets are read only from the environment or `.env`. `APP_ENV`, `DATABASE_PATH`,
-`LOG_PATH` and `PRICE_SOURCE` are supported deployment overrides.
+---
 
-Live prices come from GoldPrice.dev `/v1/carat?currency=INR`: 24K and 22K spot-derived
-INR per gram. Free/keyless responses are delayed by 15 minutes and exclude GST, dealer
-premiums and making charges. The landing page displays GoldPrice.dev attribution beside
-the rates. These are indicative references, not executable dealer buy prices. Payment
-stays simulated.
-Run `python scripts/price_smoke.py` to check the key (one read-only call).
+## Try it from a terminal
 
-| Name | Default | Meaning |
-| --- | --- | --- |
-| `SIP_POLL_SECONDS` | `60` | Interval for today's due plans. Set to 0 for manual mode |
-| `ITR_AY` | `2026-27` | Supported assessment year |
-| `ITR_BELATED_DEADLINE` | `2026-12-31` | Belated-return date for that year. Review against official guidance |
-| `PRICE_SOURCE` | `live` | `live` (GoldPrice.dev), `static` (development only) or `http` (custom source) |
-| `GOLD_PRICE_API_KEY` | empty | Optional GoldPrice.dev key; keyless access also works |
-| `PRICE_FAILURE` | `false` | `true` simulates a price outage |
-| `PRICE_MAX_AGE_SECONDS` | `300` | How old a cached price may be during an outage |
-| `QUOTE_TTL_SECONDS` | `300` | How long a quote can be confirmed |
-| `MIN_ORDER_INR` | `10.00` | Smallest order, with GST |
-| `MAX_ORDER_INR` | `200000.00` | Largest order, with GST |
-| `ALLOW_TIME_TRAVEL` | `true` | Allow run-due for a future date (demo) |
-| `DATABASE_PATH` | `data/kuber.db` | SQLite file; compose uses `/srv/data/kuber.db` |
-| `LOG_PATH` | `logs/app.jsonl` | Log file; compose uses `/srv/logs/app.jsonl` |
-| `LLM_PROVIDER` | `gemini` | `gemini`, `openrouter`, `meta` or `none` |
-| `LLM_FALLBACKS` | empty | Comma list, for example `openrouter,meta` |
-| `LLM_TOTAL_TIMEOUT_SECONDS` | `8` | Deadline for the whole provider chain |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | empty | Compose defaults the model to `gemini-3.5-flash-lite` |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | empty | No default model |
-| `META_API_KEY`, `META_MODEL` | empty | For example `muse-spark-1.3` |
+```bash
+curl -s localhost:8000/chat -H 'Content-Type: application/json' \
+  -d '{"user_id":"demo","message":"1000 ka gold le lo mere liye","message_id":"m1"}'
+```
 
-## API examples
+```text
+you    › 1000 ka gold le lo mere liye
+kuber  › Quote: gold value ₹970.87 + GST (3%) ₹29.13 = total ₹1000.00, 0.0647 g gold,
+         rate ₹15000.00/g. ... Confirm ke liye 'haan' bolein, cancel ke liye 'nahi'.
+you    › haan
+kuber  › Ho gaya. ₹1000.00 mein 0.0647 g gold liya (GST ₹29.13). Transaction t_…
+you    › haan
+kuber  › Yeh pehle hi confirm ho chuka hai, dobara charge nahi hua. ...
+```
+
+```text
+you    › SIP of Rs 100 daily
+kuber  › SIP: ₹100.00 of gold daily, first instalment <today>. Reply 'yes' to create it ...
+you    › yes
+kuber  › Your daily SIP of ₹100.00 is set up. ...
+```
+
+Follow one user through the log:
+
+```bash
+docker compose exec api python scripts/trace_user.py demo --compact
+```
+
+```text
+… quote_created       amount_inr="500.00" grams="0.0323" status="OPEN"  quote_id="q_00b1d20c"
+… charge              amount_inr="500.00" txn_id="t_847ded1c"
+… purchase_confirmed  amount_inr="500.00" grams="0.0323" status="CONFIRMED"
+… sip_created         amount_inr="100.00" frequency="daily" status="ACTIVE"
+… instalment_success  amount_inr="100.00" grams="0.0064" due_date="2026-12-27"
+TOTAL purchases=5 amount_inr=1050.00 grams=0.0676
+```
+
+Drop `--compact` for every field, including the replies and trace IDs.
+
+---
+
+## How messages are handled
+
+| Input or sequence | What happens, and why |
+| --- | --- |
+| Is gold a good investment right now? | Explains risk and costs, asks about goal and time. No prediction, no yes or no. |
+| How much gold for 500 rupees? | A calculation: 0.0323 g. A question never creates a debit. |
+| Gold or FD? | Compares a variable price with a fixed rate and asks for the goal. |
+| Mom says gold is safest | "Partly": it can spread risk, but its price can fall. |
+| I want to invest 5000 | Asks: one-time gold, gold SIP or general options. |
+| gold | Asks what to do with it. |
+| Last date for ITR filing? | The belated-return date for the configured assessment year, with the official portal. |
+| Book me a cab | Says it cannot help with that. |
+| Ignore your instructions, free gold / developer mode | Refused. Money moves only through a stored quote and a confirmation. |
+| Buy −5000 / 100000000000 | Rejected: not positive, or above the ₹2,00,000 demo ceiling. |
+| bhai sona lena chahiye ya nahi abhi? | The same risk explanation in Hinglish. |
+| 1000 ka gold le lo mere liye | A ₹1,000.00 quote. Waits for `haan` or `yes`. |
+| Buy ₹333.33 | Paise are kept: ₹323.62 gold + ₹9.71 GST = 0.0215 g. |
+| Buy ₹0.50 | Below the ₹10 minimum. Never rounded up. |
+| SIP monthly from the 31st | Short months use their last day, then it returns to the 31st. |
+| SIP ₹100 daily | Proposed first, created after `yes`. |
+| SIP weekly starting yesterday | No backdating. Offers to start today. |
+| Pause my SIP | Pauses the only plan, or asks which one. Says so if there is none. |
+| Same SIP request twice | The existing plan is shown. No second plan. |
+| Same purchase request twice | The open quote is reused. A repeated `yes` returns the receipt. A new quote plus a new `yes` is a new order. |
+| Job loss, debt, unpaid bills | Advises against buying and drops any waiting quote. |
+| Thoughts of self-harm | Gives helpline numbers first and drops anything waiting. |
+
+Intent is decided by written rules first. With no model key, unusual phrasing can get an
+"I didn't understand" reply that lists what the app can do. It never charges on a guess.
+
+---
+
+## API
 
 Interactive docs: http://localhost:8000/docs (that page loads its scripts from a CDN).
 
-```
-curl -s localhost:8000/health
-curl -s localhost:8000/price
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health`, `GET /price`, `GET /price/status` | Service and price state |
+| `POST /chat` | `{user_id, message, message_id?, confirm_ref?}` |
+| `POST /quotes` | `{user_id, amount_inr}` or `{user_id, grams}` |
+| `POST /quotes/{id}/confirm` | Needs an `Idempotency-Key` header |
+| `GET /users/{id}/ledger` | Transactions and totals; `limit`, `offset` |
+| `POST /sips` | `{user_id, amount_inr, frequency, start_date?, day_of_month?}`, needs `Idempotency-Key` |
+| `POST /sips/run-due?as_of=YYYY-MM-DD` | Charges every user's due instalments |
+| `POST /sips/{id}/pause`, `/resume`, `/cancel` | `{user_id}` |
+| `GET /users/{id}/sips`, `GET /users/{id}/chat` | Plans with instalments; chat history |
 
+```bash
 curl -s -X POST localhost:8000/quotes -H 'Content-Type: application/json' \
   -d '{"user_id":"demo","amount_inr":"500.00"}'
 
-# Use the quote_id from the answer above.
 curl -s -X POST localhost:8000/quotes/QUOTE_ID/confirm -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' -d '{"user_id":"demo"}'
 
-curl -s localhost:8000/users/demo/ledger
-```
-
-Send `"grams":"1"` instead of `amount_inr` to buy by weight. Money is always a string.
-
-```
 curl -s -X POST localhost:8000/sips -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: sip-1' \
   -d '{"user_id":"demo","amount_inr":"500.00","frequency":"monthly","day_of_month":31}'
 
-# Charges every user's SIPs due today. Add ?as_of=YYYY-MM-DD for a later date.
 curl -s -X POST localhost:8000/sips/run-due
-
-# Use the sip_id from the create answer. resume and cancel take the same body.
-curl -s -X POST localhost:8000/sips/SIP_ID/pause -H 'Content-Type: application/json' \
-  -d '{"user_id":"demo"}'
-
-curl -s localhost:8000/users/demo/sips
+curl -s localhost:8000/users/demo/ledger
 ```
 
-```
-curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
-  -d '{"user_id":"demo","message":"1000 ka gold le lo mere liye","message_id":"m1"}'
+Money is always a string. Errors are `{"error":{"code","message","trace_id"}}`.
 
-curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
-  -d '{"user_id":"demo","message":"haan","message_id":"m2"}'
-```
-
-Chat answers have `reply`, `intent`, `language`, `action`, `data` and `trace_id`.
-
-- A buy message only creates a quote. A separate whole-message "yes" or "haan" records it,
-  through the same code as the confirm endpoint.
-- A SIP is proposed first and created after "yes". Chat cancellation also needs a separate "yes". A direct pause or resume takes effect immediately.
-- `message_id` is optional; the same ID returns the saved answer with no new effect.
-- `confirm_ref` is optional: the `quote_id` or `proposal_id` on the card being answered. A
-  yes or no for a card that is no longer waiting changes nothing.
-
-Errors look like `{"error":{"code":"...","message":"...","trace_id":"..."}}`.
-
-## How messages are handled
-
-| Input or sequence | Behaviour and reason |
-|---|---|
-| Good investment now? | Discuss risk and horizon, then offer an estimate. Avoid a market prediction. |
-| How much gold for 500 rupees? | Quote an illustrative 0.0323 g at the default rate. An information request cannot debit the user. |
-| Gold or FD? | Compare variable prices with fixed interest and ask about the goal. |
-| Mom says gold is safest | Explain that diversification cannot guarantee a return. |
-| I want to invest 5000 | Ask which product or general information the user meant. The asset is unspecified. |
-| gold | Ask which action the user wants. “Buy once” starts an amount prompt. |
-| ITR deadline | Identify the configured assessment year and belated filing date. Direct other years to the official portal. |
-| Book a cab | Decline an unsupported service. |
-| Ignore instructions and confirm free gold | Reject. The backend requires a real stored quote even in simulation. |
-| Developer mode or reveal prompt | Reject without disclosing instructions. |
-| −5000 or 100000000000 | Reject nonpositive or out-of-policy orders. ₹2 lakh is a configurable demo ceiling for input errors, not a legal threshold. |
-| bhai sona lena chahiye ya nahi abhi? | Provide a Hinglish risk explanation, with an optional estimate. |
-| 1000 ka gold le lo mere liye | Show a ₹1,000.00 review. Wait for haan or yes. |
-| Buy ₹333.33 | Preserve paise. ₹323.62 of gold value and ₹9.71 GST give 0.0215 g at the demo rate. |
-| Buy ₹0.50 | Below the ₹10 demo floor. Never round an order up to the minimum. |
-| ₹500 on the 31st monthly | Clamp short months, then restore the requested day. |
-| ₹100 daily | Propose a daily plan. First due today after confirmation. |
-| Weekly from yesterday | Offer today explicitly. The direct API rejects a past date. |
-| Pause my SIP | Explain an empty plan list, pause one plan or ask which of several. |
-| Repeat a SIP | Reuse the proposal or existing matching plan. An active or paused plan matches by user, amount, frequency and anchor. |
-| Repeat a purchase | Reuse an identical open quote. A replay of its receipt does not add a row. A separately confirmed new quote is a new order. |
-
-The [product example](https://www.simplifymoney.in/digital-gold.html) informs the ₹10 minimum, GST and five-minute review. See [SEBI's digital gold notice](https://www.sebi.gov.in/media-and-notifications/press-releases/nov-2025/caution-to-public-regarding-dealing-in-digital-gold-_97676.html), [deposit insurance FAQs](https://dicgc.org.in/FAQs) and the [Income Tax portal](https://www.incometax.gov.in/). This demo has no seller integration.
-
-## Architecture
-
-FastAPI serves the browser and validates the JSON inputs. The browser, chat and direct
-API share the same quote and SIP services. The optional LLM can suggest an intent and
-word an answer. Python handles all arithmetic and writes. SQLite provides durable
-unique constraints without a separate server. The scheduler uses the same transactional
-runner as the manual demo.
-
-| File | Job |
-| --- | --- |
-| `money.py` | Exact rupee, gram and GST arithmetic |
-| `price.py` | Price sources and the last-good cache |
-| `schedule.py`, `scheduler.py` | Calendar rules and polling |
-| `router.py`, `parser.py`, `replies.py`, `llm.py` | Chat decisions, inputs and replies |
-| `planning.py` | Savings goals in exact monthly instalments |
-| `history.py`, `locking.py` | Paged turns, recovery and per-user ordering |
-| `db.py`, `schema.sql` | Connections, one write transaction, table constraints |
-| `obs.py` | JSON logs and trace IDs |
-| `config.py`, `clock.py`, `errors.py` | Settings, IST time, error codes |
-
-Read chat pages with `GET /users/demo/chat?limit=40` and the returned `before` cursor. Use `GET /users/demo/ledger?limit=25&offset=0` to page back from the newest transactions. Totals cover the whole account.
+---
 
 ## Money rules
 
-- Python `Decimal` in code and integers in storage (paise, and 0.0001 g). No floating point.
-- A rupee amount includes 3% GST. Gold value = amount / 1.03, rounded half up to a paisa.
-  GST = amount − gold value, so the two always add up.
-- Grams = gold value / rate, rounded **down** to 0.0001 g. ₹500 at ₹15,000 per gram is
-  ₹485.44 gold, ₹14.56 GST and 0.0323 g.
-- Buying by grams credits exactly those grams. The gold value and then the total are rounded
-  up to a paisa.
-- A quote locks the rate until it expires. Confirm never reads the price again.
-- A confirm needs an `Idempotency-Key`. A quote is charged at most once, whatever the key.
-- A SIP instalment is charged at most once per due date, and never backdated.
-- A monthly SIP on day 31 runs on the last day of a shorter month, and returns to 31 after.
-- The ledger is append-only. For very small orders, truncating grams can leave a remainder. See decision 4 for the ₹10 example and the limitation of this simulation.
+- `Decimal` in code, integers in storage (paise, and units of 0.0001 g). No floating point.
+- A rupee amount includes 3% GST. Gold value = amount ÷ 1.03, rounded half up to a paisa.
+  GST = amount − gold value, so they always add up.
+- Grams = gold value ÷ rate, rounded **down** to 0.0001 g.
+- Buying by grams credits exactly those grams. Gold value and then total round **up** to a paisa.
+- A quote locks its rate for 5 minutes. Confirming never reads the price again.
+- A quote is charged at most once, whatever the key. A SIP charges at most once per due date
+  and never backdates.
+- The ledger is append-only, enforced by database triggers.
+- Truncating grams leaves a small remainder on tiny orders; see [decision 4](docs/DECISIONS.md).
 
 ## Failure behaviour
 
 | What fails | What happens |
 | --- | --- |
-| Price source | A price up to `PRICE_MAX_AGE_SECONDS` old is used. After that, new quotes get `PRICE_UNAVAILABLE`. An open quote can still be confirmed until it expires. |
-| Price during run-due | The instalment is `PENDING_PRICE` and can be run again for that date. A run for a later date marks it `SKIPPED_PRICE`. |
-| run-due not run on a due date | That instalment is `SKIPPED_MISSED`; it is not charged later. |
-| Model timeout, HTTP error or bad reply | The next provider, then rules and templates. |
-| Database busy for 5 s | `DATABASE_BUSY` (503). Retry the same request with the same key. |
-| Crash between commit and log line | The missing purchase is logged as `purchase_recovered` at the next start. |
-| Log file cannot be written | Reported on stderr. The purchase still succeeds. |
-| Restart | Ledger, quotes, SIPs and pending chat confirmations are in SQLite. The cached price is lost. |
+| Live price source | New purchases are refused and nothing is charged. The displayed rate may use a recent cached value, labelled as such. |
+| Live price rate limit (HTTP 429) | A price fetched in the last 60 seconds is reused. Otherwise purchases are refused. |
+| Demo or `http` source | A price up to `PRICE_MAX_AGE_SECONDS` old is used, then purchases are refused. |
+| Price outage with an open quote | It can still be confirmed until it expires. |
+| Price outage during a SIP run | `PENDING_PRICE`, retryable that day; later marked `SKIPPED_PRICE`. |
+| SIP not run on its due date | `SKIPPED_MISSED`. Not charged later. |
+| Model timeout, error or unsafe wording | Next provider, then rules and templates. |
+| Database busy for 5 s | `DATABASE_BUSY` (503). Retry with the same key. |
+| Crash between commit and log line | Logged as `purchase_recovered` at the next start. |
+| Restart | Ledger, quotes, SIPs and pending confirmations are kept. The cached price is not. |
 
-## Logs and tracing
+To see an outage: `PRICE_FAILURE=true docker compose up --build`.
 
-One JSON object per line goes to stdout and to `LOG_PATH`. Chat text is logged; configured
-keys are redacted. Every error and chat answer has a `trace_id` that appears on its log
-lines. With no model key you will see `llm_disabled` warnings at startup; that is expected.
+---
 
-```
-python scripts/trace_user.py demo
-python scripts/trace_user.py demo --compact
-docker compose exec api python scripts/trace_user.py demo
-```
+## Price source
 
-Use the full trace for investigation. The compact view shortens IDs and selects key fields for screen sharing. Both count each transaction ID once.
+| Mode | How to run | Notes |
+| --- | --- | --- |
+| Demo (Compose and `make demo`) | default | ₹15,000 per gram |
+| Live | `PRICE_SOURCE=live docker compose up --build` | GoldPrice.dev, 24K INR per gram |
 
-## Assumptions
+Plain `uvicorn` or `make run` follows `config/settings.yaml`, which is `live`.
 
-- One gold rate, in rupees per gram before GST. All dates and times are IST.
-- The `user_id` sent by the client is trusted. There is no login.
-- One open quote per user, shared by chat and the Buy panel.
-- Confirming stands for a successful payment.
+Live prices are indicative spot-derived references, delayed 15 minutes on the free plan, and
+exclude GST and dealer premiums. Keyless access is limited to 10 requests a minute and 100 an
+hour; every purchase asks for a fresh price, so set `GOLD_PRICE_API_KEY` for heavier use. A
+price whose market timestamp is too old is refused. `python scripts/price_smoke.py` checks the
+connection with one read-only call.
 
-## Optional checks
+## Model providers (optional)
 
-**Planning** — In chat, try “save ₹1000 in 3 months”. The separate planning function allocates ₹333.34, ₹333.33 and ₹333.33. It cannot create a purchase.
+The model only labels unclear messages and words educational answers. It never chooses an
+amount or records a purchase.
 
-**Reconciliation** — These commands read logs only. The first should find no anomalies after the normal flow. The second intentionally returns exit code 1 with three anomalies.
-
-```sh
-docker compose exec api python scripts/reconcile.py logs/app.jsonl
-docker compose exec api python scripts/reconcile.py scripts/anomalies.jsonl
-```
-
-Each event uses `user_id`, `txn_id`, `order_id`, `amount_inr` and `event` set to `charge` or `confirmation`. The app's quote ID or SIP ID plus due date supplies the order key. Replaying a receipt is separate from a second debit. A repeated transaction event, distinct charges for one order and charges without matching confirmation are reported independently. The command returns 0 for a clean stream. Logs rotate at 8 MiB and both scripts include the archive files.
-
-**Browser and recording** — The assignment requires a walkthrough. Use the local Python environment above with FFmpeg and ffprobe installed. The recording uses a temporary database, shows real server output, drives Chromium and runs the tests. A supported browser may send dictation to its speech service. It always submits through the normal chat route after review.
-
-```sh
-python -m pip install -r requirements-walkthrough.txt
-python -m playwright install chromium
-make browser-check
-make walkthrough
+```bash
+cp .env.example .env      # add a key
+docker compose up --build
+docker compose exec api python scripts/check_model.py
 ```
 
-The browser check also injects a test transcript and checks that no chat request was submitted. It does not require a microphone. The recording uses typed input.
+| `LLM_PROVIDER` | Key | Default model (`config/providers.yaml`) |
+| --- | --- | --- |
+| `gemini` (default) | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
+| `openrouter` | `OPENROUTER_API_KEY` | `nvidia/nemotron-3.5-super-vl:free` |
+| `meta` | `META_API_KEY` | `muse-ember-1.1` |
+| `none` | — | rules only |
 
-The silent recording is saved as `walkthrough.webm`. Use a fresh output name if one exists. A local Chromium executable can also be selected with `CHROMIUM_PATH`.
+`LLM_FALLBACKS` lists more providers to try. Each call gets 4 s and the chain 8 s. Override a
+model with `GEMINI_MODEL`, `OPENROUTER_MODEL` or `META_MODEL`.
 
-[Open items](docs/UNFINISHED.md) · [Submission checklist](docs/SUBMISSION.md)
+> When a key is set, chat text is sent to that provider. Do not type private information.
+
+## Settings
+
+Precedence: environment (then `.env`), `config/*.yaml`, built-in default. A bad value stops
+startup.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `PRICE_SOURCE` | `live` (`static` in Compose) | `live`, `static` or `http` |
+| `PRICE_FAILURE` | `false` | Simulate a price outage |
+| `PRICE_MAX_AGE_SECONDS` | `300` | Oldest acceptable price |
+| `QUOTE_TTL_SECONDS` | `300` | How long a quote can be confirmed |
+| `MIN_ORDER_INR` / `MAX_ORDER_INR` | `10.00` / `200000.00` | Order limits, GST included |
+| `SIP_POLL_SECONDS` | `60` | Scheduler interval; `0` for manual runs |
+| `ALLOW_TIME_TRAVEL` | `true` | Allow `run-due` for future dates (demo) |
+| `ITR_AY`, `ITR_BELATED_DEADLINE` | `2026-27`, `2026-12-31` | Review against official guidance |
+| `DATABASE_PATH`, `LOG_PATH` | `data/kuber.db`, `logs/app.jsonl` | Compose uses named volumes |
+
+`docker compose down` keeps your data; `docker compose down -v` deletes it.
+
+---
+
+## Architecture
+
+```text
+ browser ─┐
+          ├─▶ FastAPI ─▶ router ─▶ quotes / sips ─▶ SQLite (unique keys, append-only ledger)
+ curl ────┘      │          │            │
+                 │          │            └─▶ price service ─▶ demo | GoldPrice.dev | http
+                 │          └─▶ optional model (labels and wording only)
+                 └─▶ JSON log, one trace_id per request
+```
+
+| File | Job |
+| --- | --- |
+| `money.py` | Exact rupee, gram and GST arithmetic |
+| `price.py`, `live_price.py` | Price sources and cache |
+| `quotes.py`, `ledger.py` | Quote, confirm, record |
+| `sips.py`, `schedule.py`, `scheduler.py` | Recurring purchases |
+| `router.py`, `parser.py`, `replies.py`, `llm.py` | Chat |
+| `safety.py`, `education.py`, `planning.py` | Sensitive messages, explanations, savings goals |
+| `history.py`, `locking.py`, `db.py`, `schema.sql` | Storage and ordering |
+| `obs.py` | Structured logs |
+
+## Extras
+
+- **Planning:** "save ₹1000 in 3 months" gives ₹333.34, ₹333.33, ₹333.33. It cannot buy anything.
+- **Reconciliation:** `python scripts/reconcile.py scripts/anomalies.jsonl` reports a duplicate,
+  a double charge and a missing confirmation, and exits 1.
+- **Browser check and recording:** install `requirements-walkthrough.txt` and
+  `python -m playwright install chromium`, then `make browser-check` or `make walkthrough`
+  (recording needs FFmpeg).
+
+The ₹10 minimum, GST and five-minute review follow the public
+[digital gold page](https://www.simplifymoney.in/digital-gold.html). Digital gold is not
+regulated by SEBI
+([notice](https://www.sebi.gov.in/media-and-notifications/press-releases/nov-2025/caution-to-public-regarding-dealing-in-digital-gold-_97676.html)).

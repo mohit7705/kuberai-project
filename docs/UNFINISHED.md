@@ -1,10 +1,19 @@
-# Boundaries and remaining work
+# Open items
+
+## Not finished
+
+- **Phrasing coverage without a model.** Intent comes from written rules. Messages such as "can gold lose value?", "1.5 gram ka daam?", "600 ka sona dilado", "need gold for 350 rs", "got 20000 spare, ideas?" or "har din 20 ka sona jama karo" get a "didn't understand" reply. Nothing is charged. Next step: keep a held-out set of messages, measure with and without a model, and improve the classifier path before adding more patterns.
+- **The classifier cannot label every intent.** It has no label for general gold information, so those rely on the rules.
+- **Live price.** The adapter is tested with simulated responses. Behaviour when the gold market is closed is not confirmed: if the provider's timestamp stops advancing, purchases are refused as stale. Check this on a weekend, and add a clear "market closed" reply.
+- **Docker.** Run `make test` and `make verify` on a machine with a Docker daemon before claiming a container pass.
+- **Model providers.** Tested with stand-in responses. Run `scripts/check_model.py` with a real key.
+
+## Boundaries
 
 - Payments and custody are simulated. A real integration needs seller-issued quotes, settlement and refund rules for fractional remainders, verified payment callbacks and a provider transaction ID that survives retries.
-- This is a local demo. Anyone with the same user ID can see the same records. The demo run button affects every user. Bind to localhost, use synthetic data and add authentication, ownership checks and operator-only controls before any shared deployment.
-- The included polling loop works while the API runs. It does not charge missed historical dates. A multi-host deployment would use a durable scheduler and a server database. File locks coordinate local Unix workers. Use one worker on platforms without file locks.
-- Speech recognition depends on browser and microphone support. Transcription can use a browser vendor's service. The user reviews the draft. Hinglish and selected Devanagari forms are covered, with incomplete support for other dialects and phrasing.
-- Automated provider tests use test doubles. An earlier Gemini check succeeded on the developer machine. The current archive has no key for a fresh live check. A timed-out call can finish in a bounded background thread. Replace it with cancellable I/O before sustained provider traffic. The optional HTTP price source was tested with simulated responses.
-- Transaction and chat pages are available. The dashboard still retrieves the full ledger and SIP history for its joined view. Large accounts would need a paged instalment endpoint and indexed aggregates.
-- Rotated logs stay on disk. Define retention, access and deletion policies before real use. Boot repairs missing committed purchase and chat records. A failure before a turn is stored can still leave an incomplete conversation.
-- The local Python and Chromium paths were exercised. The build environment had no Docker daemon. The supplied CI workflow exercises the official image and Compose on a Docker-enabled runner. Check its result before claiming a Docker pass.
+- This is a local demo. Anyone with the same user ID sees the same records, and the demo run button affects every user. Add authentication, ownership checks and operator-only controls before any shared deployment.
+- The polling loop works while the API runs and never charges missed dates. A multi-host deployment would use a durable scheduler and a server database. File locks coordinate local Unix workers; use one worker elsewhere.
+- Speech input depends on the browser and may use its vendor's service. Hinglish and selected Devanagari forms are covered; other dialects are not.
+- A timed-out model call can finish in a bounded background thread. Use cancellable I/O before sustained traffic.
+- The dashboard loads the full ledger and SIP history. Large accounts need a paged instalment endpoint.
+- Rotated logs stay on disk and contain chat text. Define retention, access and deletion before real use.

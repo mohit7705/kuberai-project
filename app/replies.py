@@ -68,8 +68,12 @@ _TEXT: dict[str, tuple[str, str]] = {
     ),
     "greeting": ("Hello! How can I help you?", "Namaste! Kaise madad karun?"),
     "unknown": (
-        "Sorry, I didn't understand. Please say it another way.",
-        "Sorry, main samajh nahi paaya. Thoda alag tareeke se bataiye.",
+        "Sorry, I didn't understand. I can tell you the gold price, work out what an "
+        "amount buys, quote a purchase, set up or change a SIP, and show what you own. "
+        "Try 'buy gold for 500' or 'SIP of 500 monthly'.",
+        "Sorry, main samajh nahi paaya. Main gold ka price, amount ka hisaab, "
+        "purchase quote, SIP aur aapki holdings mein madad kar sakta hoon. Jaise: "
+        "'500 ka gold le lo' ya 'SIP of 500 monthly'.",
     ),
     "advice": (
         "It depends on your goal and time; I can't give a yes or no. Gold can help "

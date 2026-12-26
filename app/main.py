@@ -136,6 +136,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         scheduler.close()
+        app.state.prices.close()
 
 
 def _recover_log(database_path: str, log_path: str) -> None:

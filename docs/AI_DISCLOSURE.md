@@ -2,6 +2,8 @@
 
 Earlier project notes record Claude for implementation and GitHub Copilot in VS Code for packaging. OpenAI ChatGPT with Codex reviewed the supplied implementation, reproduced bugs, wrote changes and tests, generated documentation and automated a local browser walkthrough. The commit history includes AI-authored changes. The walkthrough uses simulated money.
 
+Claude Code was used for a final verification pass: black-box probing of the chat and API, mutation checks on the arithmetic, fixes for phrasing gaps, a rounding test gap and the live-price rate limit, and documentation updates.
+
 ## A case where plausible code was wrong
 
 The original fraction fix detected ambiguity but left a candidate number in the parser. The single-message test passed. The following two-turn example exposed a different route.

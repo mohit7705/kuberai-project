@@ -65,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.compact:
             fields = (
                 "text",
+                "intent",
+                "action",
                 "amount_inr",
                 "grams",
                 "frequency",
