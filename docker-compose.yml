@@ -1,6 +1,8 @@
 services:
   api:
-    build: .
+    build:
+      context: .
+      target: app
     ports:
       - "8000:8000"
     environment:
@@ -27,6 +29,24 @@ services:
     volumes:
       - data:/srv/data
       - logs:/srv/logs
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Only for make test. It gets no keys and no volumes.
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: test
+
 volumes:
   data:
   logs:

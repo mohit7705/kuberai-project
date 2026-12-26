@@ -1,41 +1,82 @@
-# Decisions (draft)
+# Decision log (draft)
 
-1. Amounts with extra decimals, even zeros ("100.000"), are rejected.
-2. Money input is a plain decimal string, an integer or a Decimal. No exponents, commas or spaces. The chat parser will normalise text first.
-3. An unset or empty environment variable takes its default.
-4. DATABASE_PATH (default data/kuber.db) is an extra setting.
-5. Tables are STRICT with CHECK constraints, so fractional or inconsistent amounts cannot be stored.
-6. An extra insert trigger stops INSERT OR REPLACE from rewriting the ledger.
-7. anchor_day: daily 0, weekly 0 (Monday) to 6, monthly 1 to 31.
-8. An instalment has a ledger transaction if and only if its status is SUCCESS.
-9. Layout files belonging to later steps are created in those steps, not as empty stubs.
-10. Added error code INVALID_REQUEST for missing or malformed request fields.
-11. quote_requests stores what was asked (amount or grams), so 10 g and ₹154500 stay different requests.
-12. A repeated request returns the open quote at its locked rate, even if the price has moved.
-13. A quote is expired from the exact second of expires_at.
-14. A replay returns the saved receipt with replay set to true.
-15. The price cache lives in memory, so a restart clears it and an outage then refuses quotes.
-16. The http source expects {"rate_inr_per_gram": "..."} before GST. The 2 second timeout applies to each network operation.
-17. run-due refuses a past as_of, because it would backdate a charge.
-18. start_date may be at most 366 days ahead and as_of at most 1830 days.
-19. A SIP with the same user, amount, frequency and anchor is the same SIP, even if paused or given another start date.
-20. A ledger row for an instalment is keyed by SIP and due date, a second guard against double charging.
-21. Cancelling closes price-pending instalments as SKIPPED_PRICE.
-22. The price is read once per run.
-23. day_of_month with a daily or weekly SIP is refused.
-24. In chat, any new request drops a waiting quote or proposal, so an old "yes" cannot charge. Greetings, unclear messages and refused attacks keep it.
-25. A "no" marks the chat's quote CANCELLED.
-26. A confirmation with a message_id records what it will confirm before acting, so a retry cannot confirm a newer quote.
-27. A model label never pauses, resumes or cancels a SIP; the user is asked to say it.
-28. "Can you buy ...?" with an amount is a request for a quote. "Should I", "maybe", "if", "my friend wants to" are not.
-29. A one-time purchase with another date is refused, not quoted for now.
-30. Fractions in words ("half a lakh"), foreign currencies and two different amounts are asked about, never guessed.
-31. The model's answer is rejected if it has an unlisted number, claims an action, gives a verdict or, for advice, omits GST or SEBI.
-32. LLM_PROVIDER=none turns off the fallbacks too.
-33. A low-confidence label is final. Only failures and unusable replies go to the next provider.
-34. A claim that payment was already made, with a request for gold, is refused.
-35. Logs hold the chat text, so a journey can be rebuilt. Configured keys are redacted.
-36. At startup, ledger rows missing from the log are written as purchase_recovered.
-37. A log write failure is reported on stderr and never fails a purchase.
-38. A card's yes or no carries the card's ID. A stale card changes nothing.
-39. The web app is plain files served by FastAPI, under a same-origin content policy.
+A draft to rewrite in your own words. Check each "Rejected" and "Unsure about" against what
+you actually think; they were worded by AI from the code and the earlier draft.
+
+## 1. Exact money, strict input
+- Decided: Decimal in code, integers in storage, plain decimal strings in the API. Extra
+  decimals (even "100.000"), exponents and commas are refused. SQLite tables are STRICT with
+  CHECK constraints.
+- Rejected: floats; silently rounding what the user typed.
+- Why: a charged amount must be exactly what was shown.
+- Unsure about: refusing "100.000" may annoy a real client.
+
+## 2. Quote, then confirm
+- Decided: a quote locks the rate and expires at the exact second of `expires_at`. Confirm
+  never reads the price. A repeated request returns the open quote even if the price moved.
+- Rejected: buying at the live price in one call.
+- Why: the customer agrees to specific figures.
+- Unsure about: honouring a locked rate for 300 s during a fast market.
+
+## 3. Two guards against double charging
+- Decided: an idempotency key per request, plus one ledger row per quote, or per SIP and due
+  date. A replay returns the saved receipt marked `replay: true`. An insert trigger stops
+  `INSERT OR REPLACE` rewriting the ledger.
+- Rejected: relying on the client's key alone.
+- Why: clients lose keys and users double-click.
+- Unsure about: keys are kept for ever.
+
+## 4. The price is never invented
+- Decided: use a recent last-good price during an outage, then refuse. Keep it in memory.
+  The HTTP source has a 2 s timeout for each network operation.
+- Rejected: a built-in fallback rate; saving the cache to disk.
+- Why: a wrong rate is worse than no quote.
+- Unsure about: a restart during an outage refuses quotes at once.
+
+## 5. SIPs never backdate
+- Decided: run-due refuses a past date, reads the price once per run, and marks missed dates
+  skipped. The same user, amount, frequency and anchor is the same SIP. Cancelling closes
+  price-pending instalments.
+- Rejected: catching up on missed instalments.
+- Why: a late charge at a different rate is one the customer did not expect.
+- Unsure about: whether two identical SIPs should be allowed.
+
+## 6. Any new request drops a waiting confirmation
+- Decided: in chat, a new request clears the waiting quote or proposal; greetings, unclear
+  messages and refused attacks keep it. "No" cancels the quote. Each card's yes or no
+  carries its ID, and a message_id records what it confirms before acting.
+- Rejected: letting "yes" apply to the most recent thing whenever it arrives.
+- Why: an old "yes" must not charge for something else.
+- Unsure about: users who ask one question before saying yes must request again.
+
+## 7. Ask when unsure
+- Decided: rules parse amounts and dates. "Half a lakh", foreign currency and two amounts
+  are asked about. "Should I", "maybe" and "my friend wants" are not orders. A claimed
+  payment with a request for gold is refused.
+- Rejected: letting the model extract amounts.
+- Why: money is decided only by backend code.
+- Unsure about: rules miss phrasings, especially in Devanagari.
+
+## 8. The model only labels and words
+- Decided: its answer is rejected if it has an unlisted number, claims an action, gives a
+  verdict or omits GST or SEBI for advice. A model label never changes a SIP. A
+  low-confidence label is final; only failures try the next provider. `none` turns off
+  fallbacks too.
+- Rejected: free-form answers; asking providers until one is confident.
+- Why: a model can be wrong or manipulated.
+- Unsure about: the answer checks are patterns and can be both too strict and too loose.
+
+## 9. A journey can be rebuilt from the log alone
+- Decided: JSON lines with a trace_id, chat text included, keys redacted. Purchases missing
+  after a crash are written at startup. A log failure never fails a purchase.
+- Rejected: reading the database to trace; failing the purchase when logging fails.
+- Why: the assignment asks for tracing from logs, and the ledger is the record of truth.
+- Unsure about: storing chat text is a privacy cost and would need a retention rule.
+
+## 10. Plain web app, and verification kept apart from data
+- Decided: static files served by FastAPI under a same-origin content policy.
+  `verify.sh` starts its own server on a temporary database.
+- Rejected: a JavaScript framework; running the check against the live database.
+- Why: one command to run, and run-due charges every user.
+- Unsure about: `make verify` therefore does not exercise the running compose container;
+  the compose health check only shows that it answers.

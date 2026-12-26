@@ -85,6 +85,13 @@ _REFUSAL = (
     r"|\b(cancel|stop)\b.{0,20}\b(order|purchase|quote|buy|buying)\b"
 )
 _ADVICE_WORDS = r"\b(should|chahiye|ya nahi)\b"
+_HAS_NOT = r"\bnot\b|n'?t\b"
+# The opening of a real question. "wouldn't buy gold" has no subject, so it is not one.
+_ASKS = (
+    r"^((so|and|but|ok|hey) )?(is|isn'?t|are|aren'?t|am|should|shouldn'?t|shall|would|"
+    r"wouldn'?t|can|can'?t|could|couldn'?t|why|how|what|do|don'?t|does|doesn'?t) "
+    r"(it|this|that|i|we|you|gold|digital|the|now|not)\b"
+)
 _NOT_NOW = (
     r"\b(maybe|later|someday|might|may|before|after|if|when|should|shouldn'?t|will|"
     r"thinking|wondering|tell me|to know|bought)\b"
@@ -102,7 +109,8 @@ _HINGLISH = (
     r"paise|paisa|wala|mahine|hafte|roz|batao|dikhao|bolo|rahega|sahi|band|chalu|"
     r"shuru|rok|roko|mat|yaar|ji)\b"
 )
-_ENGLISH_DO = r"^(do|how do|what do)\b"
+# "do" is Hinglish for "give", but not at the start or before an English subject.
+_ENGLISH_DO = r"^(do|how do|what do)\b|\bdo (?=(i|you|we|they|not)\b)"
 _FILLER = (
     r"\b(rs|inr|rupees?|rupaye|rupay|only|please|pls|ka|ki|ke|of|for|make it|"
     r"let'?s do|gold|sona|sip|grams?|gms?|g|k|hazaar|hazar|thousand|lakh|sau|"
@@ -129,6 +137,18 @@ def _whole(pattern: str, value: str) -> bool:
 def _stripped(value: str) -> str:
     """Drop punctuation for whole-message matches. A question mark stays."""
     return " ".join(re.sub(r"[.,!🙏👍]+", " ", value).split())
+
+
+def _is_not_question(value: str) -> bool:
+    """A question with "not" in it asks something; it never turns anything down."""
+    if not _has(_HAS_NOT, value):
+        return False
+    # "do not buy" is an order, even though it starts like "do you".
+    if _has(r"^(do not|don'?t) (?!you\b|i\b|we\b)", value):
+        return False
+    if _has(_ASKS, value):
+        return True
+    return value.rstrip().endswith("?") and not _has(r"\b(don'?t|do not|never)\b", value)
 
 
 def _sip_intent(value: str) -> str | None:
@@ -221,7 +241,8 @@ def _question_intent(value: str, parsed: Parsed) -> str | None:
         r"risky|worth))\b|\b(lena|kharidna|khareedna|lagana) chahiye\b|\bchahiye ya\b|"
         r"\bsahi (rahega|hai|time)\b|\b(risks?|advice|recommend|suggest)\b|"
         r"\bprice will\b|\bwill (the )?(gold|price)\b|\bya nahi\b|"
-        r"\b(safe|accha|acha) hai\b"
+        r"\b(safe|accha|acha) hai\b|\b(gold|it) is (not )?(safe|risky)\b|"
+        r"\bis (it|gold|digital gold) not (safe|good|risky|worth)\b"
     )
     if topic and _has(advice, value):
         return "GOLD_ADVICE"
@@ -252,7 +273,8 @@ def detect(value: str, parsed: Parsed) -> str:
     if _has(
         r"\b(portfolio|holdings?|balance|ledger|my gold|how much gold (do )?i|"
         r"mera (gold|sona)|mere paas|maine kitna|what (have|did) i (bought|buy)|"
-        r"my (purchases?|transactions?))\b",
+        r"my (purchases?|transactions?)|what (all )?do i (own|hold|have(?! to\b))|"
+        r"what am i holding)\b",
         value,
     ):
         return "PORTFOLIO"
@@ -434,7 +456,8 @@ class Chat:
             and not _has(_ADVICE_WORDS, value)
             and not _has(_SIP, value)
         )
-        if _whole(_DENY, plain) or negated:
+        asks_not = _is_not_question(value)
+        if _whole(_DENY, plain) or (negated and not asks_not):
             return self._deny(user_id, language, pending, _has(_SIP, value))
 
         if pending is not None and not pending["expired"]:
@@ -456,6 +479,16 @@ class Chat:
             _has(_QUESTION, value)
             or _has(_OTHER_ASSET, value)
             or _has(_NOT_NOW, value)
+        ):
+            intent = "UNKNOWN"
+
+        # Such a question may be answered, but never starts or changes anything.
+        if asks_not and intent in (
+            "BUY",
+            "SIP_CREATE",
+            "SIP_PAUSE",
+            "SIP_RESUME",
+            "SIP_CANCEL",
         ):
             intent = "UNKNOWN"
 

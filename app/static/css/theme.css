@@ -1,0 +1,63 @@
+/* Jeweller's tray: velvet plum, gold leaf, one ingot for the price.
+   Loads after styles.css and changes looks only. */
+:root {
+  --velvet: #47132e; --ivory: #fbf3e6;
+  --bg: #f4ecef; --surface: #fffcfd; --ink: #2b1421; --muted: #6a4d5b;
+  --line: #e2d0d8; --control: #94707f; --gold: #e4b04a; --gold-ink: #7a5200;
+  --on-gold: #2b1421; --mine: #f1e0e8; --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --velvet: #3a0f26; --bg: #180810; --surface: #27101c; --ink: #f7ecf0;
+    --muted: #c4a5b3; --line: #4c2439; --control: #9a7586; --gold: #eab952;
+    --gold-ink: #f0c974; --on-gold: #240c18; --mine: #45192f;
+  }
+}
+
+.topbar { max-width: none; background: var(--velvet); color: var(--ivory);
+  border-bottom: 3px solid var(--gold);
+  padding-inline: max(var(--s4), calc((100% - 76rem) / 2)); }
+.topbar .wordmark { color: #f0c974; font-size: 2rem; }
+.topbar .muted { color: #e3c9d4; }
+.topbar button { background: transparent; color: var(--ivory); border-color: #e3c9d4; }
+.topbar :focus-visible { outline-color: #f0c974; }
+
+button { border-radius: 999px; transition: transform .1s, border-color .15s; }
+button:hover:not(:disabled) { border-color: var(--gold-ink); }
+button:active:not(:disabled) { transform: scale(.97); }
+input, select, textarea { border-radius: 10px; background: var(--bg); }
+
+.price-bar { max-width: 74rem; margin: var(--s5) auto 0; width: calc(100% - 2rem);
+  background: linear-gradient(105deg, #b8832a, #f6d98a 38%, #d9a441 62%, #a9741f);
+  color: #2b1421; border-radius: var(--radius); padding: var(--s4) var(--s5); }
+.price-bar p { font: 700 clamp(1.35rem, 3.5vw, 2.1rem)/1.2 var(--serif); }
+.price-bar button { background: #fffcfd; color: #2b1421; }
+
+.dashboard { max-width: 76rem; padding-block: var(--s5); }
+#chat, .side section, .history, .side section.demo {
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: var(--s5); }
+.side section.demo { border: 2px dashed var(--danger); }
+.dashboard h1, .side h2, .history h2 { color: var(--gold-ink); }
+
+#chat { display: flex; flex-direction: column; }
+.messages { flex: 1 1 auto; background: var(--bg); min-height: 18rem; height: 24rem; }
+.message { border-radius: 16px; padding: var(--s3) var(--s4); }
+.message.user { background: var(--velvet); color: var(--ivory); border-bottom-right-radius: 4px; }
+.message.user .muted { color: #e3c9d4; }
+.message.bot { background: var(--surface); border: 1px solid var(--line);
+  border-left: 4px solid var(--gold); border-bottom-left-radius: 4px; }
+.suggestions button { border-color: var(--gold); }
+
+.totals > div { flex: 1 1 12rem; background: var(--bg); border-left: 5px solid var(--gold);
+  border-radius: 10px; padding: var(--s3) var(--s4); }
+.totals dd { font-size: 2rem; }
+.features li { border-top: 4px solid var(--gold); }
+
+@media (min-width: 48rem) {
+  .dashboard { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; }
+  #chat { position: sticky; top: var(--s4); height: calc(100vh - 2rem); min-height: 34rem; }
+  .messages { height: auto; min-height: 0; }
+}
+@media (max-width: 47.99rem) { #chat, .side section, .history { padding: var(--s4); } }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
