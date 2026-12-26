@@ -291,7 +291,7 @@ def test_buy_by_weight(client):
         "buy gold for 500 or 1000",
         "buy gold for 500-1000",
         "buy 500 rupees or 2 grams of gold",
-        "buy gold for ikkis hazaar",
+        "buy gold for kuch hazaar",
         "buy gold for 1e5",
         "buy 24k gold",
         "buy gold 3 times for 500",
@@ -531,7 +531,9 @@ def test_price_failure_in_chat(client):
 def test_same_message_id_returns_the_saved_response(client):
     first = say(client, "buy gold worth 500", message_id="m1")
     assert say(client, "buy gold worth 500", message_id="m1") == first
-    assert say(client, "something else entirely", message_id="m1") == first
+    # One ID stands for one text: other text is a conflict, not the old reply.
+    body = {"user_id": "u1", "message": "something else entirely", "message_id": "m1"}
+    assert client.post("/chat", json=body).status_code == 409
     done = say(client, "yes", message_id="m2")
     assert say(client, "yes", message_id="m2") == done
     assert len(ledger(client)["transactions"]) == 1

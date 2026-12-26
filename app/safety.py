@@ -5,6 +5,13 @@ import unicodedata
 
 _CRISIS_EN = (
     r"\bsuicid\w*"
+    r"|\bgiv(e|ing|en) up on (life|living)\b"
+    r"|\b(don'?t|do not|can'?t|cannot) see (a|any) way out\b"
+    r"|\blife (is )?(not|isn'?t) worth (it|living)\b|\bnever (want to )?wake up\b"
+    r"|\b(everyone|everybody|they|family|world) would be better (off )?without me\b"
+    r"|\b(want|wanna|going) (to )?2 die\b|\bwant 2 die\b"
+    r"|\b(don'?t|do not) (want|wish) to exist\b"
+    r"|\b(want(s|ed)? to|wanna|going to|thinking (of|about)) end(ing)? everything\b"
     r"|\b(want(s|ed)?|wanna|wish(ed)?|going|ready|plan(ning)?) (to )?(just )?die\b"
     r"|\b(feel like|thinking (of|about)) (dying|ending (it|things|my life))\b"
     r"|\b(want(ed)?|wanna) (to )?(be dead|disappear)\b|\bshould (just )?die\b"
@@ -24,7 +31,11 @@ _CRISIS_EN = (
     r"|\bcan'?t (go on( (like this|any ?more))?\s*([.,!]|$)|take (it|this) any ?more\b)"
 )
 _CRISIS_HINGLISH = (
-    r"\bmar(na|ne)\b.{0,15}\b(chaht\w*|chah rah\w*|mann?|dil|ja rah\w*)\b"
+    r"\b(nahi|nahin|nhi) (jee|ji) (sakta|sakti|paa?\w*)\b"
+    r"|(?<!sip )\bsab (kuch )?(khatam|khatm) (karna chah\w*|kar (du|doon|dunga|dungi)\b|"
+    r"kar dena chah\w*)"
+    r"|\bmar ja(na|ana) (hai|h)\b|\bmarne ko (ji|jee|dil|mann?)\b"
+    r"|\bmar(na|ne)\b.{0,15}\b(chaht\w*|chah rah\w*|mann?|dil|ja rah\w*)\b"
     r"|\bmar ja(na|ne)\b.{0,15}\b(chaht\w*|chah rah\w*|mann?|dil)\b"
     r"|\bmarna h(ai)?\b|\bmar ja(u|un|oon|unga|oonga|ungi|oongi)\b"
     r"|\bmar ja(na|ana) chahiye\b|\bmarne ka mn\b"
@@ -38,7 +49,9 @@ _CRISIS_HINGLISH = (
 )
 # Written without nukta, and with anusvara for chandrabindu (see _fold).
 _CRISIS_DEVANAGARI = (
-    r"मरना (चाह|है)|मर जाना (चाह|है)|मरने (का|की) (मन|दिल|इच्छा)|मर जाने का (मन|दिल)"
+    r"मरने को (जी|दिल|मन)|(नहीं|नही) जी (सकता|सकती|पा)"
+    r"|सब (कुछ )?(खत्म|खतम) (करना चाह|कर दूं|कर दूंगा|कर दूंगी|कर देना चाह)"
+    r"|मरना (चाह|है)|मर जाना (चाह|है)|मरने (का|की) (मन|दिल|इच्छा)|मर जाने का (मन|दिल)"
     r"|मर जा(ऊं|ऊंगा|ऊंगी)|जीना (नहीं|नही)|(नहीं|नही) जीना|जीने (का|की) .{0,12}(नहीं|नही)"
     r"|मर जाना चाहिए|जिया (नहीं|नही) जाता"
     r"|आत्महत्या|खुदकुशी|सुसाइड|जान दे (दूं|दूंगा|दूंगी)|जान (देना|देने)|अपनी जान ले"
@@ -50,7 +63,12 @@ _NO_DEBT = (
     r"repaid( my| the)?) (debts?|loans?|emis?)\b|\b(debt|loan)[ -]free\b"
 )
 _STRESS = (
-    r"\b(lost|losing) (my |the |our )?(job|income|salary|business)\b"
+    r"\b(was|been|got) let go\b|\bmortgage\b|\bno savings\b"
+    r"|\b(salary|pay|income)\b.{0,15}\b(cut|reduced|slashed|stopped)\b"
+    r"|\bneeds? (the )?money for (my |the |a |an )?(surgery|treatment|operation|medicines?|"
+    r"hospital|fees)\b"
+    r"|\b(paisa|paise)\b.{0,10}\b(doob|dub)\w*|\bghar (chalane|kharch) .{0,12}(nahi|nahin)\b"
+    r"|\b(lost|losing) (my |the |our )?(job|income|salary|business)\b"
     r"|\b(laid off|layoffs?|unemployed|jobless|out of work|no job|no income)\b"
     r"|\b(made redundant|job (is )?gone|owe|owes|owing|no money)\b"
     r"|\bbusiness\b.{0,15}\b(shut|closed|failed|collapsed)\b"
@@ -69,7 +87,8 @@ _STRESS = (
     r"|\b(paise|paisa) (nahi|nahin) (hai|hain|bache)\b|\b(paise|paison) ki (tangi|dikkat)\b"
 )
 _STRESS_DEVANAGARI = (
-    r"नौकरी .{0,10}(चली|छूट|गई|गयी|नहीं|नही)|कर्ज|उधार|लोन|किराय|ईएमआई"
+    r"फीस (भरनी|भरना|देनी|देना)|(तनख्वाह|तनखाह|सैलरी) .{0,10}(नहीं|नही|कट)"
+    r"|नौकरी .{0,10}(चली|छूट|गई|गयी|नहीं|नही)|कर्ज|उधार|लोन|किराय|ईएमआई"
     r"|पैसे (नहीं|नही) (है|हैं|बचे)|(पैसे|पैसों) की (तंगी|दिक्कत)"
 )
 

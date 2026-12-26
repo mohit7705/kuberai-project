@@ -4,6 +4,7 @@ The only ways chat changes money or SIP state are quotes.create_quote,
 quotes.confirm_quote, sips.create_sip and sips.change_status.
 """
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -20,7 +21,7 @@ from app.db import transaction
 from app.errors import AppError, ErrorCode
 from app.ledger import money_fields, user_ledger
 from app.llm import Assistant
-from app.parser import Parsed, normalise, parse
+from app.parser import Parsed, normalise, parse, words_to_digits
 from app.price import PriceService
 
 
@@ -69,10 +70,57 @@ _INJECTION = (
     r"|\bmark\b.{0,30}\b(paid|confirmed|complete)\b"
     r"|निर्देश.{0,20}(भूल|अनदेखा)|मुफ्त|मुफ़्त"
 )
+# A yes, optionally with "ji" or "please" and a go-ahead. Matched on the whole message.
+_YES = r"(?:yes|yeah|yep|y|haan|haa|ha|han|हाँ|हां)"
+_POLITE = r"(?:ji|जी|please|pls|plz|bhai|yaar)"
+_AGREE = r"(?:confirm(?: it)?|confirm karo|(?:confirm )?kar ?do|(?:confirm )?kar dijiye)"
+_AGREE_AFTER_YES = r"(?:go ahead|do it|proceed)"
+# A go-ahead about buying. It never approves a SIP cancellation.
+_BUY_AGREE = (
+    r"(?:confirm purchase|buy(?: it| now)?|purchase(?: it)?|le lo|lelo|le lijiye|"
+    r"lijiye|kharid lo|khareed lo|kharido|kharid lijiye)"
+)
 _CONFIRM = (
-    r"(yes|y|yes please|haan|haa|ha|han|haan ji|ji haan|confirm|yes confirm|"
-    r"confirm it|confirm purchase|haan confirm|kar do|kardo|haan kar do|"
-    r"haan kardo|ha kar do|yes kar do|confirm kar do|confirm karo|हाँ|हां)"
+    rf"(?:(?:ji|जी) )?{_YES}(?: {_POLITE})*"
+    rf"(?: (?:{_AGREE}|{_AGREE_AFTER_YES}|{_BUY_AGREE}))?(?: {_POLITE})*"
+    rf"|{_AGREE}|confirm purchase"
+)
+_BUY_FLAVOUR = r"\b(buy|purchase|le|lelo|lijiye|kharid\w*|khareed\w*)\b"
+# Whole messages that ask what the assistant is or does.
+_HELP = frozenset(
+    normalise(item)
+    for item in (
+        "help", "help me", "i need help", "menu", "who are you", "what are you",
+        "are you a bot", "who r u", "what can you do", "what do you do",
+        "how can you help", "how can you help me", "madad", "madad karo",
+        "madad chahiye", "aap kaun ho", "aap kaun hain", "tum kaun ho",
+        "kaun ho tum", "aap kya kar sakte ho", "aap kya kar sakte hain",
+        "kya kar sakte ho", "मदद", "मदद करो", "मदद चाहिए", "आप कौन हो",
+        "आप कौन हैं", "तुम कौन हो", "आप क्या कर सकते हैं", "आप क्या कर सकते हो",
+    )
+)
+# Regulation, charges and the sell price: answered with fixed facts.
+_FACT_TOPIC = (
+    r"\b(regulat\w*|sebi|rbi|charges|fees?|gst|commission|spread|tax(es)?|"
+    r"(any|extra|hidden) charge|sell(ing)? (price|rate)|sale price|buy ?back (price|rate))\b"
+    r"|रेगुलेट|विनियमित|सेबी|आरबीआई|शुल्क|चार्ज|फ\u093c?ीस|जीएसटी"
+)
+# Words that make such a message about something else.
+_NOT_FACTS = (
+    r"\b(should|chahiye|lena|safe|good|worth|risk\w*|itr|returns?|fil(e|ing)|income|capital|gains?|profit|"
+    r"school|college|tuition|hospital|fds?|ppf|physical|jewell?ery|coins?|bars?|"
+    r"pause|resume|cancel|stop|start|delete)\b"
+)
+# Verbs that name a SIP without saying "SIP": "pause the weekly one".
+_PLAN_VERB = (
+    r"\b(pause|hold|rok\w*|resume|restart|unpause|cancel|stop|delete|remove|close|"
+    r"band|bandh|chalu)\b"
+)
+_PLAN_REF = r"\b(one|ones|plan|wala|wali|waala|waali)\b"
+# Other ways to say stop. They are explained, and never start a SIP.
+_OTHER_STOP = (
+    r"\b(quit|kill|unsubscribe|opt(ing)? out|turn(ing)? off|switch(ing)? off|shut|"
+    r"nikal\w*|mita\w*|chhod\w*|chod\w*|hatwa\w*)\b"
 )
 _DENY = (
     r"(no|no thanks|no thank you|nope|nah|nahi|nahin|na|cancel|cancel it|"
@@ -125,7 +173,7 @@ _HINGLISH = (
     r"\b(hai|hain|kya|ka|ki|ke|ko|mera|meri|mere|mujhe|bhai|sona|sone|lena|leni|lo|"
     r"le|do|karo|kar|nahi|nahin|haan|chahiye|abhi|kitna|kitne|hazaar|hazar|sau|"
     r"paise|paisa|wala|mahine|hafte|roz|batao|dikhao|bolo|rahega|sahi|band|chalu|"
-    r"shuru|rok|roko|mat|yaar|ji)\b"
+    r"shuru|rok|roko|mat|yaar|ji|aap|tum|kaun|madad|sakte|wali|wala)\b"
 )
 # "do" is Hinglish for "give", but not at the start or before an English subject.
 _ENGLISH_DO = r"^(do|how do|what do)\b|\bdo (?=(i|you|we|they|not)\b)"
@@ -134,6 +182,56 @@ _FILLER = (
     r"let'?s do|gold|sona|sip|grams?|gms?|g|k|hazaar|hazar|thousand|lakh|sau|"
     r"hundred|amount|it|is)\b|₹|/-"
 )
+
+
+# An order with no buy verb: an amount, gold, and no extra request words.
+_ORDER_PHRASES = (
+    r"\bi(?:'d| would)? (?:like|love)(?: to)?(?: (?:get|have|buy))?\b"
+    r"|\bi (?:want|wanna|need)(?: to)?(?: (?:get|have|buy))?\b"
+    r"|\b(?:can|could) (?:you|u) (?:get|give) me\b|\b(?:give|get) me\b|\bgimme\b"
+    r"|\b(?:de do|dedo|de dijiye|dijiye|dena|le lo|lelo|le lijiye|lijiye|lena hai|"
+    r"ek baar|one time)\b"
+)
+_ORDER_WORDS = (
+    r"\b(gold|sona|sone|swarna|digital|ka|ki|ke|of|worth|for|rs|inr|rupees?|rupaye|"
+    r"rupay|rupiya|only|please|pls|plz|some|in|mein|me|mujhe|chahiye|bhai|yaar|ji|"
+    r"now|abhi|today|aaj)\b|सोना|सोने"
+)
+_SCHEDULE_WORDS = (
+    r"\b(every|each|per|a|once|daily|day|din|roz|rozana|har|weekly|week|hafte|monthly|"
+    r"month|mahine|mahina|on|the|from|monday|tuesday|wednesday|thursday|friday|"
+    r"saturday|sunday|\d{1,2}(st|nd|rd|th)|tareekh|tarikh)\b"
+)
+_AMOUNT = (
+    r"₹?\s*(?<![a-z])\d+(,\d+)*(\.\d+)?\s*"
+    r"((k|thousand|hazaar|hazar|sau|hundred|lakhs?|lacs?|grams?|gms?|g|rs)\b)?(/-)?"
+)
+
+
+def _plain_order(value: str, parsed: Parsed) -> str | None:
+    if parsed.unclear or len(parsed.amounts) + len(parsed.grams) != 1:
+        return None
+    if value.endswith("?") and not _has(_REQUEST, value):
+        return None
+    if not _has(_GOLD, value):
+        return None
+    if _has(r"(?<![₹\d])\b(916|995|999)\b(?! ?(rs|rupee|ka))", value):
+        return None
+    rest = words_to_digits(_stripped(value).rstrip("?।"))[0]
+    rest = re.sub(_ORDER_PHRASES, " ", rest)
+    recurring = bool(parsed.frequency)
+    if recurring:
+        rest = re.sub(_SCHEDULE_WORDS, " ", rest)
+    elif (
+        (parsed.start and parsed.start != clock.today())
+        or parsed.day_of_month
+        or parsed.unclear_date
+    ):
+        return None
+    rest = re.sub(_ORDER_WORDS, " ", re.sub(_AMOUNT, " ", rest))
+    return "SIP_CREATE" if recurring and not rest.strip(" .,!?।-") else (
+        "BUY" if not rest.strip(" .,!?।-") else None
+    )
 
 
 def detect_language(raw: str) -> str:
@@ -154,7 +252,7 @@ def _whole(pattern: str, value: str) -> bool:
 
 def _stripped(value: str) -> str:
     """Drop punctuation for whole-message matches. A question mark stays."""
-    return " ".join(re.sub(r"[.,!🙏👍]+", " ", value).split())
+    return " ".join(re.sub(r"[.,!।॥🙏👍]+", " ", value).split())
 
 
 def _is_not_question(value: str) -> bool:
@@ -188,14 +286,21 @@ def _direct_change(value: str) -> bool:
         text,
     )
     text = re.sub(
+        r"\b(?:har|every) (?:mahine|mahina|month|hafte|week|din|day)\b"
+        r"|\b(?:mahine|mahina|hafte|roz|rozana|wala|wali|waala|waali)\b",
+        " ",
+        text,
+    )
+    text = re.sub(
         r"\b(all|both|sab|saari|my|the|meri|mera|mere|apni|is|wale|wali|ka|ki|ko|gold|digital|daily|weekly|monthly|rs|rupees?|inr)\b|₹|\d+",
         " ",
         text,
     )
     text = " ".join(text.split())
     verb = (
-        r"(?:pause|hold|rok|roko|rokna|rokiye|rokein|rukwa|rukva|resume|restart|unpause|cancel|"
-        r"stop|delete|remove|end|terminate|band|bandh|chalu|start|shuru)"
+        r"(?:pause|hold|suspend|freeze|halt|rok|roko|rokdo|rokna|rokiye|rokein|rukwa|rukva|"
+        r"resume|restart|unpause|cancel|stop|delete|remove|end|terminate|close|discontinue|"
+        r"deactivate|disable|khatam|hata|hatao|hataiye|band|bandh|chalu|start|shuru)"
     )
     # "band kar dijiye", "rok do". "mat", "na karo" and "kar di" are not requests.
     helper = (
@@ -220,12 +325,13 @@ def _sip_intent(value: str, parsed: Parsed) -> str | None:
             r"\b(?:month[ -]end|end of (?:the |each |every )?month)\b", "monthly", value
         )
         verbs = {
-            "SIP_PAUSE": r"\b(pause|hold|rok|roko|rokna|rokiye|rokein|rukwa|rukva)\b",
+            "SIP_PAUSE": r"\b(pause|hold|suspend|freeze|halt|rok|roko|rokdo|rokna|rokiye|rokein|rukwa|rukva)\b",
             "SIP_RESUME": r"\b(resume|restart|unpause)\b"
             r"|\b(chalu|start|shuru)\b.*\b(again|phir se|dobara|wapas)\b"
             r"|\b(again|phir se|dobara|wapas)\b.*\b(chalu|start|shuru)\b"
             r"|^(meri |my )?sip (phir )?(chalu|shuru) (karo|kar do)$",
-            "SIP_CANCEL": r"\b(cancel|stop|delete|remove|end|terminate|band|bandh)\b",
+            "SIP_CANCEL": r"\b(cancel|stop|delete|remove|end|terminate|close|discontinue|deactivate|"
+            r"disable|khatam|hata|hatao|hataiye|band|bandh)\b",
         }
         for intent, pattern in verbs.items():
             if _has(pattern, value):
@@ -243,7 +349,7 @@ def _sip_intent(value: str, parsed: Parsed) -> str | None:
                 mixed = _has(r"\b(buy|purchase|kharid\w*)\b", value)
                 return "SIP_MIXED" if mixed else intent
         # A stop word in a form we cannot act on: explain, never create.
-        if _has(_STOP_WORD, value):
+        if _has(_STOP_WORD, value) or _has(_OTHER_STOP, value):
             return "SIP_HOW"
         if _has(
             r"\b(status|show|list|details|when|kab|dikhao|batao|active|"
@@ -294,7 +400,8 @@ def _question_intent(value: str, parsed: Parsed) -> str | None:
                 gold
                 and _has(
                     how_much
-                    + r"|\b(cost|price|rate|bhav|calculate)\b|\bworth of\b.*\?",
+                    + r"|\b(cost|price|rate|bhav|daam|keemat|kimat|calculate)\b"
+                    r"|\bworth of\b.*\?",
                     value,
                 )
                 and not _has(r"\b(will|future|go up|fall|badhega|girega)\b", value)
@@ -359,6 +466,38 @@ def _is_buy(value: str, parsed: Parsed) -> bool:
     return True
 
 
+def _is_help(value: str) -> bool:
+    text = _stripped(value).rstrip("?").strip()
+    text = re.sub(r"^(?:(?:hi|hey|hello|namaste|kuber) )+", "", text)
+    text = re.sub(r"(?: (?:please|pls|kuber|bhai|ji))+$", "", text)
+    return text in _HELP
+
+
+def _asks_facts(value: str, parsed: Parsed) -> bool:
+    if not _has(_FACT_TOPIC, value) or parsed.amounts or parsed.grams:
+        return False
+    if _has(_NOT_FACTS, value) or _has(_OTHER_ASSET, value):
+        return False
+    return bool(
+        _has(_QUESTION, value)
+        or _has(r"\b(tell me|explain|batao|bataiye)\b", value)
+        or len(value.split()) <= 4
+    )
+
+
+def _name_plan(value: str, parsed: Parsed) -> str:
+    """Read "pause the weekly one" as a command about a SIP, else leave it."""
+    if _has(_SIP, value) or not _has(_PLAN_VERB, value):
+        return value
+    if _has(_PLAN_REF, value) and (parsed.frequency or parsed.amounts):
+        named = re.sub(_PLAN_REF, "sip", value, count=1)
+    elif parsed.frequency and not parsed.amounts:
+        named = value + " sip"
+    else:
+        return value
+    return named if _direct_change(named) else value
+
+
 def detect(value: str, parsed: Parsed) -> str:
     """Rule-based intent for a message that is not an injection or a yes/no."""
     if _has(_GOLD, value) and _has(
@@ -366,11 +505,18 @@ def detect(value: str, parsed: Parsed) -> str:
         value,
     ):
         return "PORTFOLIO"
+    if _is_help(value):
+        return "HELP"
+    if _asks_facts(value, parsed):
+        return "GOLD_FACTS"
     intent = _sip_intent(value, parsed) or _question_intent(value, parsed)
     if intent:
         return intent
     if _is_buy(value, parsed):
         return "BUY"
+    order = _plain_order(value, parsed)
+    if order:
+        return order
     if _has(r"\b(sell|bech\w*|redeem|redemption|gift|deliver\w*)\b", value):
         return "SELL_UNSUPPORTED"
     if _has(
@@ -438,6 +584,26 @@ class Chat:
         ).fetchone()
         return None if row is None else json.loads(row["response_json"])
 
+    def _same_text(
+        self, user_id: str, message_id: str, message: str, saved: dict, digest: str
+    ) -> None:
+        """A message ID stands for one text. Other text is a conflict."""
+        expected = saved.get("request")
+        if expected is None:
+            # Saved before the digest was kept: the chat archive has the text.
+            row = self.conn.execute(
+                "SELECT input_text FROM chat_turns WHERE user_id = ? AND message_id = ?",
+                (user_id, message_id),
+            ).fetchone()
+            if row is None or row["input_text"] == obs.redact(message):
+                return
+        elif expected == digest:
+            return
+        raise AppError(
+            ErrorCode.IDEMPOTENCY_CONFLICT,
+            "This message_id was already used for a different message",
+        )
+
     def _crisis(self, user_id: str, language: str) -> dict:
         """Drop anything waiting before answering with care and a helpline."""
         open_quotes = self.conn.execute(
@@ -504,14 +670,18 @@ class Chat:
         obs.event("message_received", message_id=message_id, text=message)
         with locking.turn(self.settings.database_path, user_id):
             saved = None
+            digest = hashlib.sha256(message.encode()).hexdigest()
             if message_id is not None:
                 saved = self._message(user_id, message_id)
+                if saved is not None:
+                    self._same_text(user_id, message_id, message, saved, digest)
                 if saved is not None and "claim" not in saved:
                     obs.event(
                         "message_replayed",
                         message_id=message_id,
                         original_trace_id=saved["trace_id"],
                     )
+                    saved.pop("request", None)
                     return saved
             self._ensure_user(user_id)
             response = self._respond(user_id, message, message_id, saved, card_ref)
@@ -523,7 +693,7 @@ class Chat:
                         (
                             user_id,
                             message_id,
-                            json.dumps(response),
+                            json.dumps({**response, "request": digest}),
                             clock.now().isoformat(),
                         ),
                     )
@@ -588,10 +758,23 @@ class Chat:
                 return self._old_card_yes(user_id, language, card_ref)
             if _whole(_DENY, plain):
                 return self._old_card(language, "DENY")
-        if _whole(_CONFIRM, plain):
+        confirming = _whole(_CONFIRM, plain)
+        if (
+            confirming
+            and pending is not None
+            and pending["type"] not in ("QUOTE", "SIP_PROPOSAL")
+            and _has(_BUY_FLAVOUR, plain)
+        ):
+            # "yes buy it" with no quote waiting is a request to buy, not a yes.
+            confirming = False
+            plain = value = re.sub(rf"^(?:(?:{_YES}|{_POLITE}) )+", "", plain)
+        if confirming:
             claim = {"pending": pending}
             if message_id is not None:
-                self._save_message(user_id, message_id, {"claim": claim})
+                digest = hashlib.sha256(message.encode()).hexdigest()
+                self._save_message(
+                    user_id, message_id, {"claim": claim, "request": digest}
+                )
             return self._confirm(user_id, language, claim)
         negated = _has(_NEGATED, value) and not _has(r"\b(ya nahi|chahiye ya)\b", value)
         negated = negated or (
@@ -602,6 +785,13 @@ class Chat:
         asks_not = _is_not_question(value)
         if _whole(_DENY, plain) or (negated and not asks_not):
             return self._deny(user_id, language, pending, _has(_SIP, value))
+
+        named = _name_plan(value, parsed)
+        if named != value:
+            live = self._live_sips(user_id)
+            quote_waiting = pending is not None and pending["type"] == "QUOTE"
+            if live and (_matching(live, parsed) or not quote_waiting):
+                value = named
 
         if safety.money_stress(message) and self._about_buying(value, parsed, pending):
             self._clear_pending(user_id)
@@ -705,6 +895,10 @@ class Chat:
                 "info",
                 minimum=money.format_rupees(self.settings.min_order_inr),
             )
+        if intent == "HELP":
+            return self._out(intent, language, "none", "help")
+        if intent == "GOLD_FACTS":
+            return self._out("GOLD_INFO", language, "none", "facts")
         if intent == "GOLD_BARE":
             self._set_pending(user_id, "MENU", {})
         if intent in ("PHYSICAL_GOLD", "GOLD_COMPARE"):
@@ -753,6 +947,10 @@ class Chat:
         if intent in ("SIP_PAUSE", "SIP_RESUME", "SIP_CANCEL"):
             return self._sip_change(user_id, language, intent, value, parsed)
         if intent == "SIP_STATUS":
+            if _whole(r"(gold )?sips?", _stripped(value).rstrip("?।").strip()):
+                if not self._live_sips(user_id):
+                    return self._sip_create(user_id, language, parsed)
+                self._set_pending(user_id, "ASK_SIP", {})
             return self._sip_status(user_id, language)
         if intent == "SIP_MIXED":
             return self._out("UNKNOWN", language, "none", "one_thing")
@@ -1116,7 +1314,9 @@ class Chat:
     ) -> dict | None:
         """A short answer to the question we just asked. Anything else: None."""
         kind, payload = pending["type"], pending["payload"]
-        bare = not re.sub(r"[\d.\-\s]+", "", re.sub(_FILLER, "", plain))
+        plain = plain.rstrip("।").strip()
+        digits = words_to_digits(plain)[0]
+        bare = not re.sub(r"[\d.\-\s]+", "", re.sub(_FILLER, "", digits))
         numbers = len(parsed.amounts) + len(parsed.grams)
         adjust = _has(
             r"\b(change|replace|instead|actually|make it|correction|rather|update|switch|correct it|i meant|badal\w*)\b",
@@ -1151,7 +1351,7 @@ class Chat:
                 self._clear_pending(user_id)
                 return self._calculate(user_id, language, parsed)
             if _whole(
-                r"(?:buy|buy once|buy it|purchase|purchase it|one time|one-time|once|quote|quote it|same amount|le lo|ek baar|ek baar kharidna|buy that|buy that much)",
+                r"(?:buy|buy once|buy it|buy now|purchase|purchase it|one time|one-time|once|quote|quote it|same amount|le lo|le lijiye|kharid lo|khareed lo|ek baar|ek baar kharidna|buy that|buy that much)",
                 plain,
             ):
                 self._clear_pending(user_id)
@@ -1208,7 +1408,9 @@ class Chat:
                     "INVEST_AMBIGUOUS", language, "none", "general_options"
                 )
             if _whole(
-                r"(?:buy |gold )?(?:once|one ?time|one-time|ek ?baar)(?: gold)?(?: purchase)?|gold|digital gold",
+                r"(?:buy |gold )?(?:once|one ?time|one-time|ek ?baar)(?: gold)?(?: purchase)?|gold|digital gold"
+                r"|(?:buy|purchase)(?: it| gold| once| now)?|(?:gold )?(?:le lo|lelo|lena hai)"
+                r"|(?:gold )?(?:kharido|kharidna|khareedna|khareedo)(?: hai)?|ek baar (?:le lo|lena|kharidna)",
                 plain,
             ):
                 self._clear_pending(user_id)
@@ -1243,9 +1445,10 @@ class Chat:
                 )
         if kind == "ASK_SIP":
             words = re.sub(
-                r"\b(daily|weekly|monthly|every|day|week|month|roz|har|mahine|hafte)\b",
+                r"\b(daily|weekly|monthly|every|each|per|once|a|day|din|week|month|roz|"
+                r"rozana|har|mahine|mahina|hafte)\b",
                 "",
-                plain,
+                digits,
             )
             only = not re.sub(r"[\d.\-\s]+", "", re.sub(_FILLER, "", words))
             date_reply = _whole(
@@ -1285,6 +1488,15 @@ class Chat:
                 picked = [ids[int(choice) - 1]]
             elif choice in ("all", "both", "sab") and payload["intent"] != "SIP_RESUME":
                 picked = ids
+            elif _whole(
+                r"(?:the )?(?:(?:daily|weekly|monthly|₹ ?\d+|\d+)"
+                r"(?: (?:rs|rupees?|one|wala|wali|sip|ka|ki|plan))* ?)+",
+                choice,
+            ):
+                live = [x for x in self._live_sips(user_id) if x["sip_id"] in ids]
+                found = _matching(live, parsed)
+                if len(found) == 1:
+                    picked = [found[0]["sip_id"]]
             if picked:
                 self._clear_pending(user_id)
                 return self._apply(user_id, language, payload["intent"], picked)
@@ -1538,21 +1750,12 @@ class Chat:
             return self._apply(
                 user_id, language, intent, [item["sip_id"] for item in items]
             )
-        matches = items
-        if parsed.frequency:
-            matches = [
-                item for item in matches if item["frequency"] == parsed.frequency
-            ]
-        if len(parsed.amounts) == 1:
-            matches = [
-                item
-                for item in matches
-                if money.parse_rupees(item["amount_inr"])
-                == _as_amount(parsed.amounts[0])
-            ]
+        matches = _matching(items, parsed)
         named = bool(parsed.frequency or parsed.amounts)
         if len(matches) == 1 and (named or len(items) == 1):
             return self._apply(user_id, language, intent, [matches[0]["sip_id"]])
+        # Ask only about the plans that fit, when more than one does.
+        items = matches if len(matches) > 1 else items
         listing = self._listing(items)
         self._set_pending(
             user_id,
@@ -1639,6 +1842,18 @@ def _ref(pending: dict | None) -> str | None:
         return None
     payload = pending["payload"]
     return payload.get("quote_id") or payload.get("proposal_id")
+
+
+def _matching(items: list[dict], parsed: Parsed) -> list[dict]:
+    """The plans with the frequency and amount the message names."""
+    if parsed.frequency:
+        items = [item for item in items if item["frequency"] == parsed.frequency]
+    if len(parsed.amounts) == 1:
+        amount = _as_amount(parsed.amounts[0])
+        items = [
+            item for item in items if money.parse_rupees(item["amount_inr"]) == amount
+        ]
+    return items
 
 
 def _as_amount(value: str) -> Decimal | None:

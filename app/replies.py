@@ -14,6 +14,22 @@ _TEXT: dict[str, tuple[str, str]] = {
         "call karein; yeh free hai aur din-raat chalta hai. Agar abhi khatra hai, "
         "to 112 par call karein, ya kisi paas wale ko apne saath rehne ko kahein.",
     ),
+    "facts": (
+        "Digital gold is not regulated by SEBI. A purchase includes 3% GST. The sell "
+        "price is lower than the buy price, and this app does not support selling.",
+        "Digital gold SEBI regulated nahi hai. Kharid mein 3% GST shamil hai. Sell "
+        "price buy price se kam hota hai, aur yeh app selling support nahi karta.",
+    ),
+    "help": (
+        "I'm Kuber, an assistant for digital gold. I can tell you the gold price, "
+        "work out what an amount buys, give you a quote that is recorded only after "
+        "you confirm it, set up, pause, resume or cancel a SIP, show what you own, "
+        "and explain charges. Payment is simulated.",
+        "Main Kuber hoon, digital gold assistant. Main gold ka price bata sakta hoon, "
+        "amount ka hisaab kar sakta hoon, quote de sakta hoon jo aapke confirm karne "
+        "par hi record hota hai, SIP shuru, pause, resume ya cancel kar sakta hoon, "
+        "aapka gold dikha sakta hoon aur charges samjha sakta hoon. Payment simulated hai.",
+    ),
     "money_stress": (
         "I'm sorry you're under money pressure. Please don't put money you need for "
         "rent, bills, repayments or daily life into gold, and don't borrow for "

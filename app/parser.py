@@ -76,6 +76,35 @@ _WORDS.update(
         "dhaai": Decimal("2.5"),
     }
 )
+# Hindi has its own word for every number up to 99.
+_HINDI = (
+    "ek do teen char paanch chhah saat aath nau das gyarah barah terah chaudah "
+    "pandrah solah satrah atharah unnis bees ikkis bais teis chaubis pachis "
+    "chhabbis sattais atthais untees tees ikattis battis taintis chauntis paintis "
+    "chhattis saintis adtis untalis chalis iktalis bayalis tetalis chavalis "
+    "paintalis chiyalis saintalis adtalis unchas pachas ikyavan bavan tirpan "
+    "chauvan pachpan chhappan sattavan athavan unsath saath iksath basath tirsath "
+    "chausath painsath chiyasath sadsath adsath unhattar sattar ikhattar bahattar "
+    "tihattar chauhattar pachhattar chihattar satattar athhattar unasi assi ikyasi "
+    "bayasi tirasi chaurasi pachasi chiyasi sattasi athasi navasi nabbe ikyanve "
+    "banve tiranve chauranve pachanve chiyanve sattanve atthanve ninyanve"
+).split()
+_DEVANAGARI = (
+    "एक दो तीन चार पांच छह सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह "
+    "अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस "
+    "इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस "
+    "बयालीस तैंतालीस चवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन "
+    "तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ "
+    "छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर "
+    "सतहत्तर अठहत्तर उन्यासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी "
+    "अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे "
+    "अट्ठानवे निन्यानवे"
+).split()
+for _number, _word in enumerate(_HINDI, start=1):
+    _WORDS.setdefault(_word, Decimal(_number))
+for _number, _word in enumerate(_DEVANAGARI, start=1):
+    _WORDS[unicodedata.normalize("NFKC", _word)] = Decimal(_number)
+
 # A bare "hazaar" means 1000 only after one of these (or at the very start).
 _BEFORE_BARE = {"a", "buy", "me", "worth", "for", "gold", "sona", "rs", "₹"}
 
@@ -116,6 +145,24 @@ def normalise(text: str) -> str:
     text = text.replace("−", "-").replace("–", "-").replace("—", " - ")
     aliases = {
         "हर": "har",
+        "भाव": "bhav",
+        "रेट": "rate",
+        "दाम": "daam",
+        "कीमत": "keemat",
+        "क़ीमत": "keemat",
+        "कितना": "kitna",
+        "कितने": "kitne",
+        "आज": "aaj",
+        "बताओ": "batao",
+        "बताइए": "bataiye",
+        "डिजिटल": "digital",
+        "बढ़ेगा": "badhega",
+        "गिरेगा": "girega",
+        "वाला": "wala",
+        "वाली": "wali",
+        "हटा": "hata",
+        "हटाओ": "hatao",
+        "हटाइए": "hataiye",
         "महीने": "mahine",
         "दिन": "din",
         "हफ्ते": "hafte",
@@ -173,6 +220,17 @@ def normalise(text: str) -> str:
         "दीजिए": "dijiye",
         "दीजिये": "dijiye",
         "को": "ko",
+        "का": "ka",
+        "की": "ki",
+        "के": "ke",
+        "में": "mein",
+        "ले": "le",
+        "दे": "de",
+        "लीजिए": "lijiye",
+        "मुझे": "mujhe",
+        "महीना": "mahina",
+        "लाख": "lakh",
+        "करोड़": "crore",
         "करवा": "karwa",
         "अपनी": "apni",
         "कृपया": "please",
@@ -191,6 +249,7 @@ def normalise(text: str) -> str:
         "weekely": "weekly",
         "rupeess": "rupees",
     }
+    aliases = {unicodedata.normalize("NFKC", key): item for key, item in aliases.items()}
     text = re.sub(r"[\u0900-\u0963]+|[a-z]+", lambda m: aliases.get(m[0], m[0]), text)
     return " ".join(text.split())
 
@@ -327,58 +386,102 @@ class _Dates:
         )
 
 
-def _words_to_digits(text: str) -> tuple[str, bool]:
-    """Turn 'paanch sau' into '5 sau'. Words count only before a unit."""
+def _is_multiplier(word: str) -> bool:
+    return word in _MULTIPLIERS and word not in ("k", "cr")
+
+
+def _compose(words: list[str]) -> Decimal | None:
+    """Compose a Hindi/English number sequence, or reject ambiguous words."""
+    total = current = last = Decimal(0)
+    previous = None
+    scale = None
+    for word in words:
+        if word == "and":
+            continue
+        if word in _WORDS:
+            value = _WORDS[word]
+            if previous == "number" and not (
+                last >= 20 and last % 10 == 0 and 0 < value < 10
+            ):
+                return None
+            current, last, previous = current + value, value, "number"
+        elif _MULTIPLIERS[word] == 100:
+            if current >= 100:
+                return None
+            current, previous = (current or 1) * 100, "hundred"
+        else:
+            if scale is not None and _MULTIPLIERS[word] >= scale:
+                return None
+            scale = _MULTIPLIERS[word]
+            total, current = total + (current or 1) * scale, Decimal(0)
+            previous = "scale"
+    return total + current
+
+
+def words_to_digits(text: str) -> tuple[str, bool]:
+    """Turn number words into digits while retaining unrelated words."""
     text = re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text)
     tokens = text.split(" ")
-    bare = [token.strip(".,!?") for token in tokens]
-    unclear = False
+    bare = [token.strip(".,!?।") for token in tokens]
+    unclear = any(
+        word in (
+            "saadhe", "sade", "sadhe", "paune", "sava", "sawa", "half", "quarter",
+            "aadha", "aadhe", "couple", "few", "साढ़े", "सवा", "आधा", "आधे", "पौने",
+        )
+        for word in bare
+    )
     out: list[str] = []
     index = 0
     while index < len(tokens):
         word = bare[index]
-        following = bare[index + 1] if index + 1 < len(tokens) else ""
-        if word in (
-            "saadhe",
-            "sade",
-            "sadhe",
-            "paune",
-            "sava",
-            "half",
-            "quarter",
-            "aadha",
-            "aadhe",
-            "couple",
-            "few",
-        ):
+        previous = out[-1].strip(".,!?") if out else ""
+        after_amount = bool(re.search(r"\d$", previous)) or previous in _MULTIPLIERS
+        starts_bare = _is_multiplier(word) and not after_amount
+        if starts_bare and previous not in _BEFORE_BARE | {""}:
             unclear = True
-        if (
-            word in _WORDS
-            and word in _TENS
-            and following in _SMALL[1:10]
-            and index + 2 < len(tokens)
-            and bare[index + 2] in _UNITS_AFTER_WORD
-        ):
-            out.append(_plain(_WORDS[word] + _WORDS[following]))
-            index += 2
-            continue
-        if word in _WORDS and following in _UNITS_AFTER_WORD:
-            out.append(_plain(_WORDS[word]))
-        elif word in _MULTIPLIERS and word not in ("k", "cr"):
-            previous = out[-1] if out else ""
-            previous = previous.strip(".,!?")
-            if re.search(r"\d$", previous) or previous in _MULTIPLIERS:
-                out.append(tokens[index])
-            elif previous == "a":
-                out[-1] = "1"
-                out.append(tokens[index])
-            elif not previous or previous in _BEFORE_BARE:
-                out.extend(["1", tokens[index]])
-            else:
-                unclear = True
-        else:
             out.append(tokens[index])
-        index += 1
+            index += 1
+            continue
+        give = (
+            word == "do"
+            and previous == "de"
+            and index + 1 < len(tokens)
+            and bare[index + 1] in _WORDS
+        )
+        if give or (word not in _WORDS and not starts_bare):
+            out.append(tokens[index])
+            index += 1
+            continue
+        end = index + 1
+        while end < len(tokens):
+            joins = (
+                bare[end] == "and"
+                and end + 1 < len(tokens)
+                and bare[end + 1] in _WORDS
+            )
+            if not (joins or bare[end] in _WORDS or _is_multiplier(bare[end])):
+                break
+            end += 1
+        words = bare[index:end]
+        following = bare[end:end + 2] + ["", ""]
+        counts = (
+            any(_is_multiplier(item) for item in words)
+            or following[0] in _UNITS_AFTER_WORD
+            or (
+                following[0] in ("ka", "ki", "ke")
+                and following[1] in ("gold", "sona", "sone")
+            )
+            or previous in _MULTIPLIERS
+        )
+        value = _compose(words) if counts else None
+        if value is None:
+            unclear = unclear or counts
+            out.extend(tokens[index:end])
+        else:
+            if previous == "a" and starts_bare:
+                out.pop()
+            out.append(_plain(value))
+        index = end
     return " ".join(out), unclear
 
 
@@ -530,7 +633,7 @@ def parse(message: str, today: date) -> Parsed:
 
     dates = _Dates(text, today)
     dates.read()
-    text, odd_words = _words_to_digits(dates.text)
+    text, odd_words = words_to_digits(dates.text)
     found, odd_numbers = _numbers(text)
     found = _merge(text, found)
 
