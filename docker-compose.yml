@@ -1,0 +1,32 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      GOLD_RATE_INR: ${GOLD_RATE_INR:-15000.00}
+      PRICE_SOURCE: ${PRICE_SOURCE:-static}
+      PRICE_URL: ${PRICE_URL:-}
+      PRICE_FAILURE: ${PRICE_FAILURE:-false}
+      PRICE_MAX_AGE_SECONDS: ${PRICE_MAX_AGE_SECONDS:-300}
+      QUOTE_TTL_SECONDS: ${QUOTE_TTL_SECONDS:-300}
+      MIN_ORDER_INR: ${MIN_ORDER_INR:-10.00}
+      MAX_ORDER_INR: ${MAX_ORDER_INR:-200000.00}
+      ALLOW_TIME_TRAVEL: ${ALLOW_TIME_TRAVEL:-true}
+      DATABASE_PATH: /srv/data/kuber.db
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LLM_FALLBACKS: ${LLM_FALLBACKS:-}
+      LLM_TOTAL_TIMEOUT_SECONDS: ${LLM_TOTAL_TIMEOUT_SECONDS:-8}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      META_API_KEY: ${META_API_KEY:-}
+      META_MODEL: ${META_MODEL:-}
+      LOG_PATH: /srv/logs/app.jsonl
+    volumes:
+      - data:/srv/data
+      - logs:/srv/logs
+volumes:
+  data:
+  logs:

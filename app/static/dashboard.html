@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Kuber dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4h8l3 8H1z' fill='%23c99a2e'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script type="module" src="/static/js/dashboard.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="/">Kuber</a>
+    <div class="who">
+      <span>User <strong id="user-name"></strong> <span class="muted">(not a login)</span></span>
+      <span id="model-status" class="muted">Checking model…</span>
+      <button id="switch-user" type="button">Switch user</button>
+    </div>
+  </header>
+
+  <div class="price-bar">
+    <p id="price" aria-live="polite">Loading the gold price…</p>
+    <button id="price-retry" type="button" hidden>Try again</button>
+  </div>
+
+  <nav class="section-nav" aria-label="Sections">
+    <a href="#chat">Chat</a>
+    <a href="#buy">Buy</a>
+    <a href="#sip">SIP</a>
+    <a href="#history">History</a>
+  </nav>
+
+  <main class="dashboard">
+    <section id="chat" class="chat" aria-labelledby="chat-heading">
+      <h1 id="chat-heading">Chat</h1>
+      <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0">
+        <p id="empty" class="muted">Ask a question about gold, or pick one of these to begin.</p>
+      </div>
+      <p id="typing" class="typing muted" role="status"></p>
+      <div class="suggestions" aria-label="Suggested messages">
+        <button type="button" data-prompt="What is the gold price?">Gold price</button>
+        <button type="button" data-prompt="Should I buy gold now?">Should I buy?</button>
+        <button type="button" data-prompt="Buy gold worth 500">Buy ₹500</button>
+        <button type="button" data-prompt="1000 ka gold le lo">1000 ka gold</button>
+      </div>
+      <form id="composer" class="composer">
+        <label for="message">Message</label>
+        <div class="composer-row">
+          <textarea id="message" rows="2" maxlength="2000" aria-describedby="composer-help"></textarea>
+          <button id="send" type="submit" class="primary">Send</button>
+        </div>
+        <p id="composer-help" class="muted">Enter sends. Shift and Enter adds a line.</p>
+      </form>
+    </section>
+
+    <div class="side">
+      <section id="buy" aria-labelledby="buy-heading">
+        <h2 id="buy-heading">Buy</h2>
+        <form id="buy-form" class="stack" novalidate>
+          <fieldset id="buy-fields">
+            <legend class="sr-only">What to buy</legend>
+            <div class="choices">
+              <label><input type="radio" name="buy-unit" value="amount" checked> Rupees</label>
+              <label><input type="radio" name="buy-unit" value="grams"> Grams</label>
+            </div>
+            <label id="buy-value-label" for="buy-value">Amount in rupees, with GST</label>
+            <input id="buy-value" type="text" inputmode="decimal" maxlength="30" autocomplete="off">
+            <button type="submit" class="primary">Get quote</button>
+          </fieldset>
+        </form>
+        <p id="buy-status" class="status" role="status">No quote yet.</p>
+        <div id="buy-result" class="stack"></div>
+        <p class="muted">Or ask in the chat:</p>
+        <div class="actions">
+          <button type="button" data-prompt="Buy gold worth 100">Quote ₹100</button>
+          <button type="button" data-prompt="Buy gold worth 1000">Quote ₹1000</button>
+          <button type="button" data-prompt="Buy 1 gram gold">Quote 1 gram</button>
+        </div>
+      </section>
+      <section id="sip" aria-labelledby="sip-heading">
+        <h2 id="sip-heading">SIP</h2>
+        <p>A SIP buys gold on a schedule.</p>
+        <form id="sip-form" class="stack" novalidate>
+          <fieldset id="sip-fields">
+            <legend class="sr-only">New SIP</legend>
+            <label for="sip-amount">Rupees each time, with GST</label>
+            <input id="sip-amount" type="text" inputmode="decimal" maxlength="30" autocomplete="off">
+            <label for="sip-frequency">How often</label>
+            <select id="sip-frequency">
+              <option value="monthly">Monthly</option>
+              <option value="weekly">Weekly</option>
+              <option value="daily">Daily</option>
+            </select>
+            <label for="sip-start">Start date (optional, default today)</label>
+            <input id="sip-start" type="date">
+            <div id="sip-day-row">
+              <label for="sip-day">Day of month, 1 to 31 (optional)</label>
+              <input id="sip-day" type="number" min="1" max="31" step="1" inputmode="numeric">
+            </div>
+            <button type="submit" class="primary">Review SIP</button>
+          </fieldset>
+        </form>
+        <p id="sip-status" class="status" role="status"></p>
+        <div id="sip-review"></div>
+        <h3>Your SIPs</h3>
+        <p id="sip-list-state" class="status loading" role="status">Loading your SIPs…</p>
+        <p id="sip-list-note" class="status" role="status" tabindex="-1"></p>
+        <ul id="sip-list" class="sip-list"></ul>
+        <div class="actions">
+          <button type="button" data-prompt="Start a monthly SIP of 500">Set up ₹500 monthly</button>
+          <button type="button" data-prompt="Show my SIPs">Show my SIPs</button>
+        </div>
+      </section>
+      <section id="demo" class="demo" aria-labelledby="demo-heading">
+        <h2 id="demo-heading">Demo tools</h2>
+        <p id="demo-warning"><strong>Affects all users.</strong> This charges every active SIP
+          that is due on the chosen date, not only yours. A later date skips the instalments
+          before it, and this cannot be undone. Payment is simulated.</p>
+        <form id="demo-form" class="stack" novalidate>
+          <label for="demo-date">Run SIPs due on</label>
+          <input id="demo-date" type="date">
+          <button id="demo-run" type="submit" aria-describedby="demo-warning">Run due SIPs for all users</button>
+        </form>
+        <p id="demo-status" class="status" role="status">Not run yet.</p>
+        <ul id="demo-results" class="demo-results"></ul>
+      </section>
+    </div>
+
+    <section id="history" class="history" aria-labelledby="history-heading">
+      <h2 id="history-heading">History</h2>
+      <p id="history-state" class="status loading" role="status">Loading your history…</p>
+      <dl id="history-totals" class="totals" hidden>
+        <div><dt>Total rupees</dt><dd id="total-amount"></dd></div>
+        <div><dt>Total grams</dt><dd id="total-grams"></dd></div>
+      </dl>
+      <div class="table-wrap">
+        <table id="transactions" hidden>
+          <caption>Transactions, newest first</caption>
+          <thead><tr>
+            <th scope="col">Type</th><th scope="col">Time (IST)</th><th scope="col">Amount</th>
+            <th scope="col">GST</th><th scope="col">Rate per g</th><th scope="col">Grams</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h3>SIP instalments</h3>
+      <p id="instalments-state" class="status loading" role="status">Loading instalments…</p>
+      <div class="table-wrap">
+        <table id="instalments" hidden>
+          <caption>SIP instalments, latest due date first</caption>
+          <thead><tr>
+            <th scope="col">Due date</th><th scope="col">SIP</th><th scope="col">Result</th>
+            <th scope="col">Amount</th><th scope="col">Grams</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="actions">
+        <button id="history-retry" type="button">Refresh</button>
+        <button type="button" data-prompt="Show my portfolio">Show my holdings</button>
+      </div>
+    </section>
+  </main>
+  <footer class="muted">Payment is simulated. No real money moves and no real gold is bought.</footer>
+</body>
+</html>

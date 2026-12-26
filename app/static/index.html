@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Kuber: ask about gold, then buy it</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4h8l3 8H1z' fill='%23c99a2e'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script type="module" src="/static/js/landing.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="wordmark">Kuber</span>
+    <span class="muted">Digital gold, with simulated payment</span>
+  </header>
+
+  <main class="landing">
+    <section class="hero">
+      <div class="hero-copy">
+        <h1>Ask about gold before you buy it</h1>
+        <p class="lead">Chat in English or Hinglish. See the full price with GST, and nothing is recorded until you confirm.</p>
+
+        <form id="start-form" class="start" novalidate>
+          <label for="user-id">Your user ID</label>
+          <div class="start-row">
+            <input id="user-id" name="user-id" type="text" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="user-id-help user-id-error">
+            <button id="start" type="submit" class="primary">Start</button>
+          </div>
+          <p id="user-id-help" class="muted">Letters, numbers, _ or -, up to 64. This is not a login: anyone who types the same ID sees the same records.</p>
+          <p id="user-id-error" class="error-text" role="alert"></p>
+        </form>
+        <p class="notice">Payment is simulated. No real money moves and no real gold is bought.</p>
+      </div>
+
+      <aside class="slip rate-slip" aria-labelledby="rate-heading">
+        <h2 id="rate-heading">Gold rate now</h2>
+        <p id="rate" class="rate" aria-live="polite">Loading the price…</p>
+        <p id="rate-note" class="muted"></p>
+        <button id="rate-retry" type="button" hidden>Try again</button>
+      </aside>
+    </section>
+
+    <section aria-labelledby="features-heading">
+      <h2 id="features-heading">What you can do</h2>
+      <ul class="features">
+        <li><h3>Chat</h3><p>Ask if gold suits your goal, compare it with a fixed deposit, or check what an amount buys.</p></li>
+        <li><h3>Buy</h3><p>Ask for a quote by rupees or grams. You see gold value, GST and total before you decide.</p></li>
+        <li><h3>SIP</h3><p>Set a daily, weekly or monthly purchase. It is created only after you confirm.</p></li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="how-heading">
+      <h2 id="how-heading">How it works</h2>
+      <ol class="steps">
+        <li><h3>Ask</h3><p>Type something like “buy gold worth 500”.</p></li>
+        <li><h3>Review</h3><p>Read the card: gold value, GST, total, grams and rate.</p></li>
+        <li><h3>Confirm</h3><p>Press Confirm to record it, or Cancel to drop it.</p></li>
+      </ol>
+    </section>
+  </main>
+</body>
+</html>
