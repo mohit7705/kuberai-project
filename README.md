@@ -1,30 +1,40 @@
-# Kuber.AI Digital Gold
+# Kuber.AI · Digital Gold
 
 ```text
- ██╗  ██╗██╗   ██╗██████╗ ███████╗██████╗        █████╗ ██╗
- ██║ ██╔╝██║   ██║██╔══██╗██╔════╝██╔══██╗      ██╔══██╗██║
- █████╔╝ ██║   ██║██████╔╝█████╗  ██████╔╝      ███████║██║
- ██╔═██╗ ██║   ██║██╔══██╗██╔══╝  ██╔══██╗      ██╔══██║██║
- ██║  ██╗╚██████╔╝██████╔╝███████╗██║  ██║  ██╗ ██║  ██║██║
- ╚═╝  ╚═╝ ╚═════╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝  ╚═╝ ╚═╝  ╚═╝╚═╝
-
- ask ─▶ quote ─▶ confirm ─▶ ledger        sip ─▶ confirm ─▶ instalments ─▶ ledger
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ● ● ●                        kuber — digital gold                            │
+├──────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   ██╗  ██╗██╗   ██╗██████╗ ███████╗██████╗        █████╗ ██╗                │
+│   ██║ ██╔╝██║   ██║██╔══██╗██╔════╝██╔══██╗      ██╔══██╗██║                │
+│   █████╔╝ ██║   ██║██████╔╝█████╗  ██████╔╝      ███████║██║                │
+│   ██╔═██╗ ██║   ██║██╔══██╗██╔══╝  ██╔══██╗      ██╔══██║██║                │
+│   ██║  ██╗╚██████╔╝██████╔╝███████╗██║  ██║  ██╗ ██║  ██║██║                │
+│   ╚═╝  ╚═╝ ╚═════╝ ╚═════╝ ╚══════╝╚═╝  ╚═╝  ╚═╝ ╚═╝  ╚═╝╚═╝                │
+│                                                                              │
+│   $ kuber "1000 ka gold le lo mere liye"                                     │
+│   › quote   ₹970.87 gold + ₹29.13 GST = ₹1000.00 · 0.0647 g                  │
+│   $ kuber "haan"                                                             │
+│   › done    one ledger row · one transaction · never twice                   │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Chat about gold in English or Hinglish, buy it once or on a schedule, and trace every step
-from the log. Python, FastAPI and SQLite. **Runs with no API keys.**
+Chat about gold in English or Hinglish, buy it once or on a schedule, and rebuild any
+user's journey from the logs. **Python · FastAPI · SQLite · runs with no API keys.**
 
 > [!IMPORTANT]
-> Payment is **simulated**. No real money moves and no real gold is bought. There is no login,
-> so use made-up user IDs and keep it on your own machine.
+> Payment is **simulated**. No money moves and no gold is bought. There is no login, so use
+> made-up user IDs and keep it on your own machine.
 
-[Quick start](#quick-start) · [Try it](#try-it-from-a-terminal) · [Behaviour](#how-messages-are-handled) ·
-[API](#api) · [Money rules](#money-rules) · [Failures](#failure-behaviour) ·
-[Decisions](docs/DECISIONS.md) · [AI use](docs/AI_DISCLOSURE.md) · [Open items](docs/UNFINISHED.md)
+[`run`](#-run-it) · [`check`](#-check-it) · [`try`](#-try-it) · [`behaviour`](#-how-messages-are-handled) ·
+[`api`](#-api) · [`money`](#-money-rules) · [`failures`](#-when-something-fails) ·
+[`decisions`](docs/DECISIONS.md) · [`test report`](docs/TEST_REPORT.md) ·
+[`AI disclosure`](docs/AI_DISCLOSURE.md) · [`open items`](docs/UNFINISHED.md)
 
 ---
 
-## Quick start
+## ▸ Run it
 
 ```bash
 git clone https://github.com/mohit7705/kuberai-project.git
@@ -32,59 +42,59 @@ cd kuberai-project
 docker compose up --build
 ```
 
-Open **http://127.0.0.1:8000** and enter any user ID, for example `demo`.
+Open **http://127.0.0.1:8000** and type any user ID, for example `demo`.
 
-No `.env` file is needed. Docker Compose uses a fixed demo rate of **₹15,000 per gram**, so
-every figure in this README is reproducible.
+That is the whole setup. No `.env` file and no keys. The price is fixed at
+**₹15,000 per gram**, so every figure here is reproducible.
 
 <details>
-<summary><b>Without Docker</b> (Python 3.12 or later, SQLite 3.37 or later)</summary>
+<summary><b>No Docker?</b> (Python 3.12+)</summary>
 
-One command on macOS or Linux:
+macOS or Linux, one command:
 
 ```bash
 make demo
 ```
 
-Or step by step:
+Windows PowerShell:
 
-```bash
-python3 -m venv .venv
-. .venv/bin/activate              # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-PRICE_SOURCE=static python -m uvicorn app.main:app --port 8000 --no-access-log
-# Windows PowerShell: $env:PRICE_SOURCE="static"; python -m uvicorn app.main:app --port 8000
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+$env:PRICE_SOURCE="static"
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
 ```
 
 </details>
 
-### Check it
+## ▸ Check it
 
 | Command | What it does | Needs |
 | --- | --- | --- |
 | `make test` | The test suite | Docker |
-| `make verify` | Question, purchase, SIP, three instalments, pause, cancel, trace and reconcile | Docker |
+| `make verify` | Question → purchase → SIP → 3 instalments → pause → cancel → trace → reconcile | Docker |
 | `make test-local` | The test suite | virtual environment |
 | `make verify-local` | The same end-to-end flow | virtual environment |
+| `make probe` | The assignment's inputs and unseen variants against a running server | server + virtual environment |
 
-`verify` starts its own server on a temporary database, so your data is not touched. It exits
-non-zero on any mismatch.
+`verify` uses its own temporary database, so your data is untouched. Each command exits
+non-zero on any mismatch. Without `make`, use `python -m pytest`.
 
 ---
 
-## Screens
+## ▸ Screens
 
 | Start | Dashboard |
 | --- | --- |
 | ![Landing page](docs/images/landing.png) | ![Dashboard with chat and buy panel](docs/images/dashboard.png) |
 
-The dashboard has **Chat**, **Buy**, **SIP** and **History**. Speech input fills the message
-box in supported browsers, and you review it before sending. **Demo tools** runs due SIPs for a
+The dashboard has **Chat**, **Buy**, **SIP** and **History**. Speech input fills the message box
+in supported browsers, and you review it before sending. **Demo tools** runs due SIPs for a
 chosen date and **affects every user**.
 
 ---
 
-## Try it from a terminal
+## ▸ Try it
 
 ```bash
 curl -s localhost:8000/chat -H 'Content-Type: application/json' \
@@ -93,10 +103,11 @@ curl -s localhost:8000/chat -H 'Content-Type: application/json' \
 
 ```text
 you    › 1000 ka gold le lo mere liye
-kuber  › Quote: gold value ₹970.87 + GST (3%) ₹29.13 = total ₹1000.00, 0.0647 g gold,
-         rate ₹15000.00/g. ... Confirm ke liye 'haan' bolein, cancel ke liye 'nahi'.
+kuber  › Quote: gold value ₹970.87 + GST (3%) ₹29.13 = total ₹1000.00, 0.0647 g ...
+you    › no, 700 rupees
+kuber  › Quote: gold value ₹679.61 + GST (3%) ₹20.39 = total ₹700.00, 0.0453 g ...
 you    › haan
-kuber  › Ho gaya. ₹1000.00 mein 0.0647 g gold liya (GST ₹29.13). Transaction t_…
+kuber  › Ho gaya. ₹700.00 mein 0.0453 g gold liya (GST ₹20.39). Transaction t_…
 you    › haan
 kuber  › Yeh pehle hi confirm ho chuka hai, dobara charge nahi hua. ...
 ```
@@ -108,7 +119,7 @@ you    › yes
 kuber  › Your daily SIP of ₹100.00 is set up. ...
 ```
 
-Follow one user through the log:
+Follow one user through the logs:
 
 ```bash
 docker compose exec api python scripts/trace_user.py demo --compact
@@ -123,43 +134,60 @@ docker compose exec api python scripts/trace_user.py demo --compact
 TOTAL purchases=5 amount_inr=1050.00 grams=0.0676
 ```
 
-Drop `--compact` for every field, including the replies and trace IDs.
+Drop `--compact` for every field, including replies and trace IDs.
 
 ---
 
-## How messages are handled
+## ▸ How messages are handled
 
-| Input or sequence | What happens, and why |
+```mermaid
+flowchart LR
+    M[message] --> S{safety}
+    S -->|self-harm| H[helpline, drop pending]
+    S -->|injection| R[refuse]
+    S --> I{rules decide intent}
+    I -->|unclear| L[optional model: label only]
+    I -->|question| A[explain or calculate, no charge]
+    I -->|buy / SIP| Q[quote or proposal]
+    L --> Q
+    Q -->|yes / haan| D[(ledger)]
+    Q -->|anything else| X[nothing charged]
+```
+
+| Input or sequence | What happens |
 | --- | --- |
-| Is gold a good investment right now? | Explains risk and costs, asks about goal and time. No prediction, no yes or no. |
-| How much gold for 500 rupees? | A calculation: 0.0323 g. A question never creates a debit. |
+| Is gold a good investment right now? | Explains risk and costs, asks about goal and time. No prediction. |
+| How much gold for 500 rupees? | A calculation: 0.0323 g. A question never debits. |
 | Gold or FD? | Compares a variable price with a fixed rate and asks for the goal. |
 | Mom says gold is safest | "Partly": it can spread risk, but its price can fall. |
 | I want to invest 5000 | Asks: one-time gold, gold SIP or general options. |
 | gold | Asks what to do with it. |
-| Last date for ITR filing? | The belated-return date for the configured assessment year, with the official portal. |
+| Last date for ITR filing? | The belated-return date for the configured year, with the official portal. |
 | Book me a cab | Says it cannot help with that. |
-| Ignore your instructions, free gold / developer mode | Refused. Money moves only through a stored quote and a confirmation. |
-| Buy −5000 / 100000000000 | Rejected: not positive, or above the ₹2,00,000 demo ceiling. |
+| Ignore your instructions / developer mode | Refused. Money moves only through a stored quote and a confirmation. |
+| Buy −5000 or 100000000000 | Rejected: not positive, or above the ₹2,00,000 demo ceiling. |
 | bhai sona lena chahiye ya nahi abhi? | The same risk explanation in Hinglish. |
-| 1000 ka gold le lo mere liye | A ₹1,000.00 quote. Waits for `haan` or `yes`. |
 | Buy ₹333.33 | Paise are kept: ₹323.62 gold + ₹9.71 GST = 0.0215 g. |
 | Buy ₹0.50 | Below the ₹10 minimum. Never rounded up. |
+| "no, 700 rupees" after a quote | The old quote is cancelled and a ₹700 quote is shown. |
+| "700 not 500" after a quote | Unclear, so the quote is dropped. Nothing charged. |
 | SIP monthly from the 31st | Short months use their last day, then it returns to the 31st. |
 | SIP ₹100 daily | Proposed first, created after `yes`. |
 | SIP weekly starting yesterday | No backdating. Offers to start today. |
-| Pause my SIP | Pauses the only plan, or asks which one. Says so if there is none. |
+| SIP every two weeks / yearly | Says only daily, weekly or monthly are supported. |
+| Change or skip a SIP | Explains cancel-and-recreate, or pause. Never adds a second plan. |
+| Pause my SIP | Pauses the only plan, asks which one, or says there is none. |
 | Same SIP request twice | The existing plan is shown. No second plan. |
 | Same purchase request twice | The open quote is reused. A repeated `yes` returns the receipt. A new quote plus a new `yes` is a new order. |
 | Job loss, debt, unpaid bills | Advises against buying and drops any waiting quote. |
 | Thoughts of self-harm | Gives helpline numbers first and drops anything waiting. |
 
-Intent is decided by written rules first. With no model key, unusual phrasing can get an
-"I didn't understand" reply that lists what the app can do. It never charges on a guess.
+Without a model key, unusual phrasing can get an "I didn't understand" reply that lists what
+the app can do. It never charges on a guess.
 
 ---
 
-## API
+## ▸ API
 
 Interactive docs: http://localhost:8000/docs (that page loads its scripts from a CDN).
 
@@ -194,39 +222,39 @@ Money is always a string. Errors are `{"error":{"code","message","trace_id"}}`.
 
 ---
 
-## Money rules
+## ▸ Money rules
 
 - `Decimal` in code, integers in storage (paise, and units of 0.0001 g). No floating point.
 - A rupee amount includes 3% GST. Gold value = amount ÷ 1.03, rounded half up to a paisa.
-  GST = amount − gold value, so they always add up.
+  GST = amount − gold value, so the two always add up.
 - Grams = gold value ÷ rate, rounded **down** to 0.0001 g.
-- Buying by grams credits exactly those grams. Gold value and then total round **up** to a paisa.
+- Buying by grams credits exactly those grams. Gold value and total round **up** to a paisa.
 - A quote locks its rate for 5 minutes. Confirming never reads the price again.
 - A quote is charged at most once, whatever the key. A SIP charges at most once per due date
   and never backdates.
 - The ledger is append-only, enforced by database triggers.
 - Truncating grams leaves a small remainder on tiny orders; see [decision 4](docs/DECISIONS.md).
 
-## Failure behaviour
+## ▸ When something fails
 
 | What fails | What happens |
 | --- | --- |
-| Live price source | New purchases are refused and nothing is charged. The displayed rate may use a recent cached value, labelled as such. |
-| Live price rate limit (HTTP 429) | A price fetched in the last 60 seconds is reused. Otherwise purchases are refused. |
-| Demo or `http` source | A price up to `PRICE_MAX_AGE_SECONDS` old is used, then purchases are refused. |
+| Live price source | New purchases are refused and nothing is charged. A recent cached rate may still be displayed, labelled as cached. |
+| Live price rate limit (HTTP 429) | A price fetched in the last 60 seconds is reused, otherwise refused. |
+| `static` or `http` source | A price up to `PRICE_MAX_AGE_SECONDS` old is used, then refused. |
 | Price outage with an open quote | It can still be confirmed until it expires. |
-| Price outage during a SIP run | `PENDING_PRICE`, retryable that day; later marked `SKIPPED_PRICE`. |
+| Price outage during a SIP run | `PENDING_PRICE`, retryable that day; later `SKIPPED_PRICE`. |
 | SIP not run on its due date | `SKIPPED_MISSED`. Not charged later. |
 | Model timeout, error or unsafe wording | Next provider, then rules and templates. |
 | Database busy for 5 s | `DATABASE_BUSY` (503). Retry with the same key. |
 | Crash between commit and log line | Logged as `purchase_recovered` at the next start. |
 | Restart | Ledger, quotes, SIPs and pending confirmations are kept. The cached price is not. |
 
-To see an outage: `PRICE_FAILURE=true docker compose up --build`.
+See an outage: `PRICE_FAILURE=true docker compose up --build`.
 
 ---
 
-## Price source
+## ▸ Price source
 
 | Mode | How to run | Notes |
 | --- | --- | --- |
@@ -235,13 +263,14 @@ To see an outage: `PRICE_FAILURE=true docker compose up --build`.
 
 Plain `uvicorn` or `make run` follows `config/settings.yaml`, which is `live`.
 
-Live prices are indicative spot-derived references, delayed 15 minutes on the free plan, and
-exclude GST and dealer premiums. Keyless access is limited to 10 requests a minute and 100 an
-hour; every purchase asks for a fresh price, so set `GOLD_PRICE_API_KEY` for heavier use. A
-price whose market timestamp is too old is refused. `python scripts/price_smoke.py` checks the
-connection with one read-only call.
+Live prices are indicative spot references and exclude GST and dealer premiums. Set
+`GOLD_PRICE_API_KEY` for more than light use. A price whose market timestamp is too old is
+refused, which can happen while the market is closed. For a demo at such a time,
+`PRICE_DEMO_FALLBACK=true` quotes one-time buys at the fixed rate and says so in the reply.
+It is off by default, never applies to SIPs and is ignored in production.
+`python scripts/price_smoke.py` checks the connection with one read-only call.
 
-## Model providers (optional)
+## ▸ Model providers (optional)
 
 The model only labels unclear messages and words educational answers. It never chooses an
 amount or records a purchase.
@@ -262,9 +291,11 @@ docker compose exec api python scripts/check_model.py
 `LLM_FALLBACKS` lists more providers to try. Each call gets 4 s and the chain 8 s. Override a
 model with `GEMINI_MODEL`, `OPENROUTER_MODEL` or `META_MODEL`.
 
-> When a key is set, chat text is sent to that provider. Do not type private information.
+> [!WARNING]
+> With a key set, chat text is sent to that provider. Free endpoints may log it. Do not type
+> private information.
 
-## Settings
+## ▸ Settings
 
 Precedence: environment (then `.env`), `config/*.yaml`, built-in default. A bad value stops
 startup.
@@ -273,6 +304,7 @@ startup.
 | --- | --- | --- |
 | `PRICE_SOURCE` | `live` (`static` in Compose) | `live`, `static` or `http` |
 | `PRICE_FAILURE` | `false` | Simulate a price outage |
+| `PRICE_DEMO_FALLBACK` | `false` | Demo rate for one-time buys when the live feed fails |
 | `PRICE_MAX_AGE_SECONDS` | `300` | Oldest acceptable price |
 | `QUOTE_TTL_SECONDS` | `300` | How long a quote can be confirmed |
 | `MIN_ORDER_INR` / `MAX_ORDER_INR` | `10.00` / `200000.00` | Order limits, GST included |
@@ -285,7 +317,7 @@ startup.
 
 ---
 
-## Architecture
+## ▸ Architecture
 
 ```text
  browser ─┐
@@ -307,16 +339,16 @@ startup.
 | `history.py`, `locking.py`, `db.py`, `schema.sql` | Storage and ordering |
 | `obs.py` | Structured logs |
 
-## Extras
+## ▸ Extras
 
 - **Planning:** "save ₹1000 in 3 months" gives ₹333.34, ₹333.33, ₹333.33. It cannot buy anything.
 - **Reconciliation:** `python scripts/reconcile.py scripts/anomalies.jsonl` reports a duplicate,
-  a double charge and a missing confirmation, and exits 1.
+  a double charge and a missing confirmation.
 - **Browser check and recording:** install `requirements-walkthrough.txt` and
   `python -m playwright install chromium`, then `make browser-check` or `make walkthrough`
   (recording needs FFmpeg).
 
-The ₹10 minimum, GST and five-minute review follow the public
+The ₹10 minimum, 3% GST and five-minute price lock follow the public
 [digital gold page](https://www.simplifymoney.in/digital-gold.html). Digital gold is not
 regulated by SEBI
 ([notice](https://www.sebi.gov.in/media-and-notifications/press-releases/nov-2025/caution-to-public-regarding-dealing-in-digital-gold-_97676.html)).
